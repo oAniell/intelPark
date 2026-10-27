@@ -1,0 +1,54 @@
+# Ambiente virtual
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Vídeos (grandes, não versionar). Mantém-se a pasta, não o conteúdo.
+videos/*
+!videos/.gitkeep
+*.mp4
+*.avi
+*.mkv
+*.mov
+*.dav
+*.wmv
+*.asf
+
+# Base de dados local. Mantém-se a pasta, não o conteúdo.
+data/*
+!data/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+
+# Pesos de modelos (baixados automaticamente pelo ultralytics)
+*.pt
+*.onnx
+
+# Saídas de processamento (vídeos anotados, frames, relatórios)
+output/*
+!output/.gitkeep
+
+# Chaves de API e segredos
+.env
+.env.*
+!.env.example
+*.key
+credentials.json
+
+# Configuração local (a de exemplo é versionada)
+config/intelpark.toml
+
+# IDE / sistema
+.vscode/*
+!.vscode/settings.json
+.idea/
+Thumbs.db
+desktop.ini

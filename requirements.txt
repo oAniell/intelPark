@@ -1,0 +1,32 @@
+# IntelPark — dependências (PyPI)
+#
+# O PyTorch NÃO está aqui: vem do seu próprio índice, ver requirements-torch.txt.
+# Ordem de instalação:
+#
+#     python -m pip install -r requirements-torch.txt
+#     python -m pip install -r requirements.txt
+#     python -m pip install -e .
+#
+# Versões fixadas nas que foram efetivamente validadas no projeto.
+
+# --- Etapa 1: deteção de veículos ---
+numpy==2.5.2
+opencv-python==5.0.0.93
+ultralytics==8.4.191
+
+# --- Etapa 2: rastreamento e contagem por linha virtual ---
+# Fornece ByteTrack e LineZone.
+supervision==0.31.2
+
+# --- Etapa 3: persistência ---
+# SQLite vem na biblioteca padrão do Python (módulo sqlite3): sem dependência.
+# A configuração usa TOML, lido por tomllib (padrão no Python 3.11+).
+
+# --- Etapas 4 e 5: dashboard e assistente ---
+# Ainda não instaladas. Serão fixadas aqui quando as etapas começarem, para não
+# registar versões que não foram testadas:
+#   pandas              # tratamento das séries temporais
+#   plotly              # gráficos do histórico de ocupação
+#   streamlit           # interface da portaria
+#   langchain           # agente Text-to-SQL
+#   langchain-google-genai  # integração com a Gemini API
