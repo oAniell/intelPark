@@ -1,0 +1,108 @@
+# IntelPark — configuração do sistema
+#
+# Copie este ficheiro para "config/intelpark.toml" e ajuste os valores.
+# O ficheiro real NÃO é versionado (ver .gitignore), para que cada pessoa
+# possa ter os seus caminhos e calibrações locais.
+#
+#   Copy-Item config\intelpark.example.toml config\intelpark.toml
+
+[app]
+# Qual estacionamento está a ser processado nesta execução.
+# Deve corresponder a uma chave em [estacionamentos.*] abaixo.
+estacionamento_ativo = "estacionamento_1"
+
+
+# ---------------------------------------------------------------------------
+# Estacionamentos
+#
+# O SENAI tem 3 estacionamentos. A Etapa 1/2 trabalha com um só; os outros
+# ficam declarados para quando forem calibrados.
+# ---------------------------------------------------------------------------
+
+[estacionamentos.estacionamento_1]
+nome = "Estacionamento 1"
+
+# PENDENTE: contar as vagas no local. 0 significa "ainda não configurado" e o
+# sistema recusa-se a calcular ocupação enquanto não for um valor positivo.
+capacidade_total = 0
+
+# PENDENTE: número de veículos já no pátio no instante em que o processamento
+# começa. Validar manualmente num frame conhecido do vídeo (ver Etapa 2).
+ocupacao_inicial = 0
+
+# Ficheiro de vídeo usado para este estacionamento, relativo a [video].diretorio.
+video = ""
+
+# Linha virtual de contagem, em coordenadas de pixel do frame (x, y).
+# PENDENTE: calibrar na Etapa 2 com um frame real.
+[estacionamentos.estacionamento_1.linha]
+inicio = [0, 0]
+fim = [0, 0]
+# Como interpretar o sentido do cruzamento. "normal" = supervision.LineZone.in_count
+# conta entradas; "invertido" troca entradas e saídas. Ajustar após ver o vídeo.
+sentido = "normal"
+
+[estacionamentos.estacionamento_2]
+nome = "Estacionamento 2"
+capacidade_total = 0
+ocupacao_inicial = 0
+video = ""
+
+[estacionamentos.estacionamento_2.linha]
+inicio = [0, 0]
+fim = [0, 0]
+sentido = "normal"
+
+[estacionamentos.estacionamento_3]
+nome = "Estacionamento 3"
+capacidade_total = 0
+ocupacao_inicial = 0
+video = ""
+
+[estacionamentos.estacionamento_3.linha]
+inicio = [0, 0]
+fim = [0, 0]
+sentido = "normal"
+
+
+# ---------------------------------------------------------------------------
+# Deteção e rastreamento
+#
+# A máquina de desenvolvimento não tem GPU com CUDA (Radeon 840M integrada),
+# por isso a inferência corre em CPU. Daí o modelo mais pequeno (yolov8n) e a
+# amostragem de frames.
+# ---------------------------------------------------------------------------
+
+[deteccao]
+modelo = "yolov8n.pt"
+device = "cpu"
+confianca_minima = 0.30
+resolucao_inferencia = 640
+
+# Classes COCO de veículos: 2=carro, 3=mota, 5=autocarro, 7=camião
+classes = [2, 3, 5, 7]
+
+# Processar 1 em cada N frames. 1 = todos os frames.
+# Num vídeo a 30 fps, N=3 dá ~10 fps efetivos, suficiente para veículos lentos
+# num corredor de estacionamento. Validar que o ByteTrack não perde IDs.
+amostragem_frames = 3
+
+[rastreamento]
+# Parâmetros do ByteTrack. Calibrar na Etapa 2.
+limiar_ativacao = 0.25
+limiar_perda_track = 30
+limiar_correspondencia = 0.8
+
+
+# ---------------------------------------------------------------------------
+# Caminhos
+# ---------------------------------------------------------------------------
+
+[video]
+diretorio = "videos"
+
+[dados]
+sqlite = "data/intelpark.db"
+
+[saida]
+diretorio = "output"
