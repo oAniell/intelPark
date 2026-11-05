@@ -46,6 +46,7 @@ DEPENDENCIAS = [
     ("torch", "torch", 1),
     ("ultralytics", "ultralytics", 1),
     ("supervision", "supervision", 2),
+    ("lap", "lap", 2),  # usado pelo ByteTrack do ultralytics
     ("pandas", "pandas", 4),
     ("plotly", "plotly", 4),
     ("streamlit", "streamlit", 4),
