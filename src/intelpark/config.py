@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from intelpark.relogio import Relogio
+
 # Raiz do repositório: .../intelPark/src/intelpark/config.py -> .../intelPark
 RAIZ_PROJETO = Path(__file__).resolve().parents[2]
 
@@ -71,6 +73,13 @@ class Estacionamento:
     metodo: str = "linha"
     # Polígono da zona do portão, usado por metodo = "origem_destino".
     portao: tuple[tuple[int, int], ...] = ()
+    # Calibração do relógio da gravação: (segundo do vídeo, "AAAA-MM-DD HH:MM:SS").
+    relogio_pontos: tuple[tuple[float, str], ...] = ()
+
+    @property
+    def relogio(self) -> Relogio | None:
+        """Conversor tempo de vídeo -> hora real, ou None se não calibrado."""
+        return Relogio.de_textos(self.relogio_pontos) if self.relogio_pontos else None
 
     def exigir_portao(self) -> tuple[tuple[int, int], ...]:
         if len(self.portao) < 3:
@@ -216,6 +225,23 @@ def _ler_estacionamento(chave: str, bruto: dict[str, Any]) -> Estacionamento:
         for i, p in enumerate(portao_bruto.get("poligono", []))
     )
 
+    relogio_bruto = bruto.get("relogio", {})
+    if not isinstance(relogio_bruto, dict):
+        raise ErroDeConfiguracao(f"{contexto}.relogio: esperada uma tabela TOML.")
+    relogio_pontos: list[tuple[float, str]] = []
+    for i, ponto in enumerate(relogio_bruto.get("pontos", [])):
+        if not isinstance(ponto, (list, tuple)) or len(ponto) != 2:
+            raise ErroDeConfiguracao(
+                f"{contexto}.relogio.pontos[{i}]: esperado [segundo_do_video, "
+                f'"AAAA-MM-DD HH:MM:SS"], obtido {ponto!r}.'
+            )
+        relogio_pontos.append((float(ponto[0]), str(ponto[1])))
+    if relogio_pontos:
+        try:
+            Relogio.de_textos(relogio_pontos)
+        except ValueError as exc:
+            raise ErroDeConfiguracao(f"{contexto}.relogio: {exc}") from exc
+
     return Estacionamento(
         chave=chave,
         nome=str(bruto.get("nome", chave)),
@@ -224,6 +250,7 @@ def _ler_estacionamento(chave: str, bruto: dict[str, Any]) -> Estacionamento:
         video=str(bruto.get("video", "")),
         metodo=metodo,
         portao=portao,
+        relogio_pontos=tuple(relogio_pontos),
         linha=Linha(
             inicio=_par_de_coordenadas(
                 linha_bruta.get("inicio", [0, 0]), f"{contexto}.linha.inicio"

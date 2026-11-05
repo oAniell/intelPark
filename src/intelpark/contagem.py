@@ -81,24 +81,31 @@ class _Trajetoria:
     fim_xy: tuple[float, float] = (0.0, 0.0)
     ultimo_frame: int = 0
     pontos: int = 0
+    entrada_registada: bool = False
 
 
 class ContadorOrigemDestino:
     """Entrada/saída pela origem e destino de cada trajetória.
 
-    * **entrada** — a trajetória nasce na zona do portão e termina fora dela;
-    * **saída** — nasce fora da zona do portão e termina dentro dela;
+    * **entrada** — a trajetória nasce na zona do portão e sai dela;
+    * **saída** — vem de fora da zona do portão e desaparece dentro dela;
     * nasce e termina do mesmo lado (manobra, carro estacionado) — nada.
 
-    Uma trajetória só é classificada quando termina, isto é, quando o seu
-    ``tracker_id`` deixa de aparecer durante ``frames_expiracao`` frames
-    processados (ou no fim do vídeo, via ``finalizar``). Por isso os eventos
-    chegam com alguns segundos de atraso, mas com o instante real: a entrada
-    leva o instante em que o veículo apareceu, a saída o instante em que
-    desapareceu.
+    A entrada é registada **assim que** o veículo sai da zona do portão, e não
+    quando a trajetória termina: um carro que entra e estaciona à vista da
+    câmara continua a ser rastreado até ao fim do vídeo, e a entrada não pode
+    esperar por isso. Se esse mesmo veículo depois voltar a desaparecer no
+    portão (entrou e desistiu), regista-se uma saída para compensar.
 
-    Filtros: deslocamento mínimo entre origem e destino (descarta caixas a
-    tremer) e número mínimo de observações (descarta deteções espúrias).
+    A saída só pode ser decidida quando a trajetória termina, isto é, quando o
+    ``tracker_id`` deixa de aparecer durante ``frames_expiracao`` frames
+    processados (ou no fim do vídeo, via ``finalizar``) — antes disso o veículo
+    ainda pode reaparecer. Chega portanto com alguns segundos de atraso, mas
+    com o instante em que o veículo desapareceu. A entrada leva o instante em
+    que o veículo apareceu.
+
+    Filtros: deslocamento mínimo entre origem e posição atual (descarta caixas
+    a tremer) e número mínimo de observações (descarta deteções espúrias).
     Trajetórias já presentes no primeiro frame não geram entrada: são veículos
     que estavam no pátio quando o processamento começou.
     """
@@ -126,6 +133,7 @@ class ContadorOrigemDestino:
 
     def atualizar(self, deteccoes: sv.Detections, instante_s: float) -> list[Evento]:
         self._frame += 1
+        eventos: list[Evento] = []
         if len(deteccoes) and deteccoes.tracker_id is not None:
             ancoras = deteccoes.get_anchors_coordinates(ANCORA)
             for tid, (x, y) in zip(deteccoes.tracker_id, ancoras):
@@ -143,41 +151,52 @@ class ContadorOrigemDestino:
                 traj.ultimo_frame = self._frame
                 traj.pontos += 1
 
+                if not traj.entrada_registada and self._entrou(traj):
+                    traj.entrada_registada = True
+                    eventos.append(
+                        self.ocupacao.registar(TipoEvento.ENTRADA, traj.inicio_s, tid)
+                    )
+
         expiradas = [
             tid for tid, t in self._ativas.items()
             if self._frame - t.ultimo_frame > self.frames_expiracao
         ]
-        return self._encerrar(expiradas)
+        return eventos + self._encerrar(expiradas)
 
     def finalizar(self, instante_s: float) -> list[Evento]:  # noqa: ARG002
         """Classifica as trajetórias ainda ativas no fim do vídeo/trecho."""
         return self._encerrar(list(self._ativas))
 
     def _encerrar(self, tids: list[int]) -> list[Evento]:
-        pendentes: list[tuple[float, TipoEvento, int]] = []
+        saidas: list[tuple[float, int]] = []
         for tid in tids:
             traj = self._ativas.pop(tid)
-            tipo = self._classificar(traj)
-            if tipo is TipoEvento.ENTRADA:
-                pendentes.append((traj.inicio_s, tipo, tid))
-            elif tipo is TipoEvento.SAIDA:
-                pendentes.append((traj.fim_s, tipo, tid))
-        pendentes.sort()
-        return [self.ocupacao.registar(tipo, t, tid) for t, tipo, tid in pendentes]
+            if self._saiu(traj):
+                saidas.append((traj.fim_s, tid))
+        saidas.sort()
+        return [self.ocupacao.registar(TipoEvento.SAIDA, t, tid) for t, tid in saidas]
 
-    def _classificar(self, traj: _Trajetoria) -> TipoEvento | None:
+    def _deslocou(self, traj: _Trajetoria) -> bool:
         if traj.pontos < self.observacoes_minimas:
-            return None
+            return False
         dx = traj.fim_xy[0] - traj.inicio_xy[0]
         dy = traj.fim_xy[1] - traj.inicio_xy[1]
-        if np.hypot(dx, dy) < self.deslocamento_minimo_px:
-            return None
-        terminou_no_portao = self.no_portao(*traj.fim_xy)
-        if traj.nasceu_no_portao and not terminou_no_portao and not traj.pre_existente:
-            return TipoEvento.ENTRADA
-        if not traj.nasceu_no_portao and terminou_no_portao:
-            return TipoEvento.SAIDA
-        return None
+        return bool(np.hypot(dx, dy) >= self.deslocamento_minimo_px)
+
+    def _entrou(self, traj: _Trajetoria) -> bool:
+        return (
+            traj.nasceu_no_portao
+            and not traj.pre_existente
+            and not self.no_portao(*traj.fim_xy)
+            and self._deslocou(traj)
+        )
+
+    def _saiu(self, traj: _Trajetoria) -> bool:
+        if not self.no_portao(*traj.fim_xy):
+            return False
+        if traj.entrada_registada:
+            return True  # entrou e voltou a sair pelo portão
+        return not traj.nasceu_no_portao and self._deslocou(traj)
 
 
 Contador = ContadorLinha | ContadorOrigemDestino

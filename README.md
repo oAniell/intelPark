@@ -59,8 +59,8 @@ disso.
 | --- | --- | --- |
 | 0 | Ambiente reproduzível | ✅ Concluída |
 | 1 | Deteção de veículos (YOLOv8) | ✅ Concluída |
-| 2 | Rastreamento e contagem de entradas/saídas | 🟡 Funcional no bloco H, em validação |
-| 3 | Persistência em SQLite | ⬜ Por fazer |
+| 2 | Rastreamento e contagem de entradas/saídas | ✅ Bloco H validado (falta referência manual) |
+| 3 | Persistência em SQLite | ✅ Concluída |
 | 4 | Dashboard da portaria (Streamlit + Plotly) | ⬜ Por fazer |
 | 5 | Assistente de consultas (Gemini + LangChain, Text-to-SQL) | ⬜ Por fazer |
 | 6 | Integração e demonstração | ⬜ Por fazer |
@@ -72,10 +72,12 @@ hardware, mapeamento vaga a vaga.
 
 ## 2. Estado atual
 
-O pipeline de visão (Etapas 1 e 2) está implementado e a correr sobre as
-gravações reais do **bloco H**. Hoje o sistema recebe um vídeo e produz:
+O pipeline de visão e a persistência (Etapas 1 a 3) estão implementados e a
+correr sobre as gravações reais do **bloco H**. Hoje o sistema recebe um vídeo e
+produz:
 
-- a lista de **eventos** (entrada/saída, instante, ocupação resultante) em CSV;
+- os **eventos** (entrada/saída, hora real, ocupação resultante) numa base
+  **SQLite**, gravados à medida que acontecem, e também em CSV;
 - um **vídeo anotado** com as caixas, IDs, trajetórias e o contador de vagas;
 - **folhas de conferência** em imagem para validar cada evento manualmente.
 
@@ -90,6 +92,14 @@ Sete cortes de 1 h, gravados ao início da noite (~18h–19h), horário de saíd
 | C | `ch92` (C Esc.), `ch93` (C Rampa) | a confirmar | por calibrar |
 
 Todas em 1920x1080 a 25–30 fps, exceto `ch93` (1280x960, 24 fps).
+
+### O vídeo não corre em tempo real
+
+O gravador do CFTV não grava a ritmo constante: os 60 min do `corte_ch96`
+cobrem **~1h40 de relógio** (17:59:59 → 19:40:28). A hora real de cada evento
+é obtida de uma tabela de calibração (segundo do vídeo → hora mostrada pela
+câmara na imagem), lida a cada 5 min e interpolada — ver
+`[estacionamentos.bloco_h.relogio]`. Precisão ~1 min.
 
 ### Valores provisórios
 
@@ -166,20 +176,29 @@ de etapas posteriores aparecem como pendências, não como falhas.
 
 # Folhas de imagem para conferir cada evento
 .\.venv\Scripts\python.exe scripts\conferir_eventos.py output\contagem\corte_ch96_0s_origem_destino_eventos.csv
+
+# Estado atual e histórico guardados na base SQLite
+.\.venv\Scripts\python.exe scripts\consultar_base.py ocupacao
+.\.venv\Scripts\python.exe scripts\consultar_base.py execucoes
+.\.venv\Scripts\python.exe scripts\consultar_base.py eventos 1
 ```
 
 Exemplo de saída do `contar.py`:
 
 ```text
 Estacionamento H | corte_ch96.mp4 | trecho 0:20:05 +0:00:50 | método origem_destino, ...
-  0:20:27  <- saida   id=39    ocupadas= 39  livres= 21
-  0:20:29  -> entrada id=76    ocupadas= 40  livres= 20
+Execução #2 registada em ...\data\intelpark.db
+  0:20:27  [18:20:37]  <- saida   id=30    ocupadas= 43  livres= 17
+  0:20:29  [18:20:40]  -> entrada id=76    ocupadas= 44  livres= 16
 
 Resumo
   entradas: 1   saídas: 1
-  ocupação final: 40/60 (67%), livres 20
-  50s de vídeo em 17s (2.91x tempo real)
+  ocupação final: 44/60 (73%), livres 16
+  50s de vídeo em 16s (3.10x tempo real)
+  base: execução #2 (concluida) em ...\data\intelpark.db
 ```
+
+Cada evento mostra o tempo no vídeo e, entre parênteses retos, a hora real.
 
 Para acompanhar uma execução longa a correr noutro terminal, redirecione a
 saída para um ficheiro e siga-o:
@@ -195,9 +214,11 @@ Get-Content output\contagem.log -Wait -Tail 20
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-23 testes, sem dependência de vídeo nem do modelo: cobrem a ocupação (limites,
-saturação) e os dois contadores com trajetórias sintéticas (sentido, manobras,
-caixas a tremer, trajetórias simultâneas, veículos presentes no início).
+38 testes, sem dependência de vídeo nem do modelo: ocupação (limites,
+saturação), os dois contadores com trajetórias sintéticas (sentido, manobras,
+caixas a tremer, trajetórias simultâneas, carro que entra e estaciona à vista),
+o relógio (interpolação, extrapolação) e a base (persistência após reabrir,
+execuções órfãs, restrições do esquema, versões).
 
 ---
 
@@ -215,9 +236,10 @@ flowchart LR
     C -->|linha| LZ[Cruzamento de linha<br/>supervision.LineZone]
     OD --> O[Ocupação<br/>0 ≤ ocupadas ≤ capacidade]
     LZ --> O
-    O --> CSV[(Eventos CSV<br/>→ SQLite na Etapa 3)]
-    CSV -.-> DB[Dashboard<br/>Etapa 4]
-    CSV -.-> IA[Assistente IA<br/>Etapa 5]
+    R[Relógio calibrado<br/>vídeo → hora real] --> DB
+    O --> DB[(SQLite<br/>execucoes · eventos<br/>v_ocupacao_atual)]
+    DB -.-> DASH[Dashboard<br/>Etapa 4]
+    DB -.-> IA[Assistente IA<br/>Etapa 5]
 ```
 
 | Componente | Módulo | Tecnologia |
@@ -227,6 +249,8 @@ flowchart LR
 | Rastreamento | `src/intelpark/deteccao.py` | ByteTrack do `ultralytics` |
 | Contagem | `src/intelpark/contagem.py` | `supervision` + lógica própria |
 | Ocupação | `src/intelpark/ocupacao.py` | Python puro |
+| Hora real | `src/intelpark/relogio.py` | interpolação linear por troços |
+| Persistência | `src/intelpark/persistencia.py` | SQLite (`sqlite3`, modo WAL) |
 
 ### 1. Leitura e deteção
 
@@ -250,13 +274,18 @@ A posição de cada veículo é a **base da caixa** (centro inferior): numa câm
 rasante é o ponto que melhor representa onde o carro está no chão.
 
 **`origem_destino` (usado no bloco H).** Cada trajetória é classificada pela
-zona onde nasce e onde termina, quando o seu ID expira:
+zona onde nasce e para onde vai:
 
-| Nasce em | Termina em | Resultado |
+| Trajetória | Resultado | Quando é registado |
 | --- | --- | --- |
-| zona do portão | pátio | **entrada** (instante em que apareceu) |
-| pátio | zona do portão | **saída** (instante em que desapareceu) |
-| mesmo lado | mesmo lado | nada — manobra ou carro parado |
+| nasce na zona do portão e vai para o pátio | **entrada** | assim que sai da zona |
+| vem do pátio e desaparece na zona do portão | **saída** | quando o ID expira (~3 s) |
+| portão → pátio → portão (entrou e desistiu) | entrada + saída | idem |
+| começa e acaba do mesmo lado | nada | manobra ou carro parado |
+
+A entrada não espera pelo fim da trajetória porque um carro que entra e
+estaciona à vista da câmara continua a ser rastreado até ao fim do vídeo. A
+saída tem de esperar: até o ID expirar, o veículo ainda pode reaparecer.
 
 Filtros: deslocamento mínimo de 150 px entre origem e destino (caixas a tremer)
 e pelo menos 3 observações (deteções espúrias). Trajetórias presentes logo no
@@ -289,6 +318,34 @@ em vez de ser escondido (normalmente indica uma ocupação inicial errada).
 O sistema recusa-se a calcular vagas livres enquanto `capacidade_total = 0`, e a
 contar enquanto a linha ou a zona do portão não estiverem calibradas: falha com
 uma mensagem explícita em vez de produzir números silenciosamente errados.
+
+### 5. Persistência (SQLite)
+
+A base fica em `data\intelpark.db` (`[dados].sqlite`):
+
+| Objeto | Conteúdo |
+| --- | --- |
+| `execucoes` | um processamento de vídeo: estacionamento, vídeo, método, parâmetros (JSON), capacidade e ocupação inicial usadas, estado, totais |
+| `eventos` | uma entrada/saída: hora real, segundo do vídeo, tipo, `tracker_id`, ocupadas/livres depois do evento, `saturado` |
+| `v_ocupacao_atual` | estado atual de cada estacionamento (execução mais recente) — o que o dashboard vai ler |
+
+Comportamentos definidos:
+
+- **Gravação contínua:** cada evento é gravado (commit) assim que acontece;
+  um processamento interrompido não perde o que já contou.
+- **Leitura concorrente:** modo WAL, para o dashboard ler enquanto o
+  `contar.py` escreve.
+- **Reinício:** cada processamento é uma execução nova. Começa da
+  `ocupacao_inicial` da configuração, ou da última ocupação gravada com
+  `contar.py --continuar`.
+- **Interrupções:** `Ctrl+C` fecha a execução como `interrompida`; se o
+  processo morrer sem a fechar, a execução é marcada `interrompida` na
+  próxima abertura da base.
+- **Limites:** eventos que empurrariam a ocupação abaixo de 0 ou acima da
+  capacidade são gravados com `saturado = 1`.
+- **Esquema versionado** (`PRAGMA user_version`), para migrações futuras.
+- `consultar_base.py importar CSV` carrega um CSV antigo como execução,
+  recalculando a ocupação pela ordem temporal.
 
 ### Desempenho (CPU, sem GPU)
 
@@ -330,10 +387,19 @@ o plano B é exportar o modelo para ONNX e usar ONNX Runtime com DirectML (iGPU)
 | 20:29 | entrada com faróis a ofuscar | perdida | ✅ |
 | 35:45 | saída | perdida | ✅ |
 
-Na hora completa, o método `linha` registou 11 eventos dos quais 5 corretos,
-1 manobra desdobrada em 4 e 2 falsos positivos prováveis, e perdeu pelo menos 3
-passagens. A validação do método `origem_destino` sobre a hora completa está em
-curso.
+### Bloco H, hora completa (`ch96`, só carros)
+
+| | Método `linha` | Método `origem_destino` |
+| --- | --- | --- |
+| Entradas / saídas | 4 / 7 | **14 / 10** |
+| Eventos conferidos como corretos | 5 | 17 |
+| Manobras contadas como eventos | 1 (4 eventos) | 2 (2 pares saída+entrada, saldo 0) |
+| Ambíguos | 2 | 3 — carros que entram e viram logo para a fileira do fundo |
+| Passagens perdidas encontradas | ≥ 3 | nenhuma nos trechos verificados |
+| Ocupação (início 40) | — | 40 → 44 (73 %) |
+
+O saldo positivo entre ~18h e 19h40 é coerente com a chegada dos alunos dos
+cursos noturnos — a confirmar com a contagem manual.
 
 Para uma métrica de precisão rigorosa falta uma **contagem manual de
 referência** da hora gravada (horário de cada entrada e saída).
@@ -347,8 +413,14 @@ referência** da hora gravada (horário de cada entrada e saída).
   reacerto (ex.: ocupação conhecida a uma hora fixa).
 - **Valores provisórios.** Capacidade (60) e ocupação inicial (40) ainda não
   foram confirmadas no local.
-- **Atraso dos eventos** no método `origem_destino`: um evento só é emitido
-  quando o ID expira (~3 s), embora leve o instante real.
+- **Atraso das saídas** no método `origem_destino`: uma saída só é emitida
+  quando o ID expira (~3 s), embora leve o instante real. As entradas são
+  imediatas.
+- **Manobras junto ao portão** (marcha-atrás, carro a arrumar-se na fileira do
+  fundo) podem gerar um par saída+entrada. O saldo fica certo, mas o histórico
+  de eventos mostra fluxo a mais.
+- **Hora real com ~1 min de precisão:** depende da tabela de calibração do
+  relógio, lida a olho.
 - **Carro parado dentro da zona do portão** no início da gravação e que depois
   sai não é contado (nasce e termina na zona).
 - **Noite e faróis** são o pior caso da deteção; ainda não há gravações diurnas
@@ -374,10 +446,13 @@ mostra as opções.
 | `calibrar_linha.py [--instante S]` | Posicionar a linha (janela interativa) | bloco TOML na consola |
 | `contar.py [--inicio --duracao --metodo ...]` | Rastreamento e contagem (Etapa 2) | `output\contagem\` |
 | `conferir_eventos.py CSV` | Folhas de imagem por evento | `output\contagem\*_conferencia\` |
+| `consultar_base.py SUBCOMANDO` | Consultar a base (`ocupacao`, `execucoes`, `eventos ID`) ou importar um CSV (`importar CSV`) | consola, `data\intelpark.db` |
 
 Opções úteis do `contar.py`: `--duracao 0` (vídeo inteiro), `--sem-video`
 (mais rápido), `--metodo linha|origem_destino`, `--linha X1 Y1 X2 Y2` (testar
-uma linha sem editar a configuração), `--ocupacao-inicial N`, `--resolucao 1280`.
+uma linha sem editar a configuração), `--ocupacao-inicial N`, `--continuar`
+(parte da última ocupação gravada), `--sem-base` (não grava na base),
+`--resolucao 1280`.
 
 ### Configuração (`config\intelpark.toml`)
 
@@ -394,6 +469,9 @@ metodo = "origem_destino"      # ou "linha"
 
 [estacionamentos.bloco_h.portao]          # usado por origem_destino
 poligono = [[870, 0], [1060, 0], [1190, 230], [830, 230]]
+
+[estacionamentos.bloco_h.relogio]         # tempo do vídeo -> hora real
+pontos = [[0, "2026-08-27 17:59:59"], [300, "2026-08-27 18:04:59"], ...]
 
 [estacionamentos.bloco_h.linha]           # usado por linha
 inicio = [1150, 100]
@@ -430,7 +508,7 @@ intelPark/
 ├── config/
 │   ├── intelpark.example.toml   # modelo versionado (bloco H já calibrado)
 │   └── intelpark.toml           # configuração local (ignorada)
-├── data/                        # base SQLite — Etapa 3 (conteúdo ignorado)
+├── data/                        # base SQLite intelpark.db (conteúdo ignorado)
 ├── output/                      # vídeos anotados, CSV, folhas (ignorados)
 ├── scripts/
 │   ├── check_env.py             # diagnóstico do ambiente
@@ -439,13 +517,16 @@ intelPark/
 │   ├── mapa_movimento.py        # onde e quando os veículos circulam
 │   ├── calibrar_linha.py        # posicionar a linha virtual (interativo)
 │   ├── contar.py                # Etapa 2: rastreamento e contagem
-│   └── conferir_eventos.py      # folhas de imagens para validar eventos
+│   ├── conferir_eventos.py      # folhas de imagens para validar eventos
+│   └── consultar_base.py        # Etapa 3: consultar a base / importar CSV
 ├── src/intelpark/
 │   ├── config.py                # carregamento e validação da configuração
 │   ├── deteccao.py              # leitura com amostragem, YOLOv8, ByteTrack
 │   ├── contagem.py              # contadores: linha e origem/destino
-│   └── ocupacao.py              # estado de ocupação (limites 0..capacidade)
-├── tests/                       # unittest: ocupação e contadores
+│   ├── ocupacao.py              # estado de ocupação (limites 0..capacidade)
+│   ├── relogio.py               # tempo do vídeo -> hora real
+│   └── persistencia.py          # Etapa 3: base SQLite
+├── tests/                       # unittest: ocupação, contadores, relógio, base
 ├── videos/                      # gravações (conteúdo ignorado)
 ├── CONTEXTO_E_PLANO.md          # contexto, plano por etapas e decisões
 ├── pyproject.toml

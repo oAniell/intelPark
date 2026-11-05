@@ -60,12 +60,32 @@ class TestOrigemDestino(unittest.TestCase):
         self.assertEqual(eventos[0].instante_s, 4.0)  # instante em que desapareceu
         self.assertEqual(self.ocupacao.ocupadas, 4)
 
-    def test_evento_so_sai_depois_de_o_id_expirar(self) -> None:
-        for p in [(200, 80), (200, 200), (200, 350)]:
+    def test_entrada_e_registada_assim_que_sai_do_portao(self) -> None:
+        self.assertEqual(self._passo({1: (200, 80)}), [])
+        self.assertEqual(self._passo({1: (200, 150)}), [])  # ainda pouco deslocamento
+        eventos = self._passo({1: (200, 300)})
+        self.assertEqual([e.tipo for e in eventos], [TipoEvento.ENTRADA])
+
+    def test_carro_que_entra_e_estaciona_a_vista_conta_logo(self) -> None:
+        eventos = []
+        for p in [(200, 80), (200, 200), (220, 350)] + [(220, 350)] * 50:
+            eventos += self._passo({1: p})
+        self.assertEqual([e.tipo for e in eventos], [TipoEvento.ENTRADA])
+        self.assertEqual(self.c.finalizar(float(self.t)), [])
+
+    def test_entrou_e_voltou_a_sair_pelo_portao_compensa(self) -> None:
+        eventos = self._percorrer(1, [(200, 80), (200, 250), (200, 300), (200, 120), (200, 50)])
+        self.assertEqual(
+            [e.tipo for e in eventos], [TipoEvento.ENTRADA, TipoEvento.SAIDA]
+        )
+        self.assertEqual(self.ocupacao.ocupadas, 5)
+
+    def test_saida_so_e_decidida_depois_de_o_id_expirar(self) -> None:
+        for p in [(200, 350), (200, 200), (200, 60)]:
             self.assertEqual(self._passo({1: p}), [])
         for _ in range(EXPIRACAO):
             self.assertEqual(self._passo({}), [])
-        self.assertEqual(len(self._passo({})), 1)
+        self.assertEqual([e.tipo for e in self._passo({})], [TipoEvento.SAIDA])
 
     def test_manobra_dentro_do_patio_nao_conta(self) -> None:
         self.assertEqual(self._percorrer(1, [(50, 300), (400, 300), (600, 350)]), [])
@@ -97,9 +117,10 @@ class TestOrigemDestino(unittest.TestCase):
     def test_varias_trajetorias_simultaneas(self) -> None:
         caminho_entra = [(200, 80), (200, 200), (200, 350)]
         caminho_sai = [(250, 350), (250, 200), (250, 50)]
+        eventos = []
         for a, b in zip(caminho_entra, caminho_sai):
-            self._passo({1: a, 2: b})
-        eventos = self.c.finalizar(float(self.t))
+            eventos += self._passo({1: a, 2: b})
+        eventos += self.c.finalizar(float(self.t))
         self.assertEqual(
             sorted(e.tipo.value for e in eventos), ["entrada", "saida"]
         )

@@ -1,4 +1,4 @@
-"""Etapa 2 — rastreamento e contagem de entradas/saídas.
+"""Etapas 2 e 3 — rastreamento, contagem de entradas/saídas e persistência.
 
 Processa o vídeo do estacionamento ativo (ou um trecho dele), rastreia os
 veículos com ByteTrack e conta entradas/saídas pelo método configurado em
@@ -8,6 +8,10 @@ veículos com ByteTrack e conta entradas/saídas pelo método configurado em
 
   * ``<video>_<inicio>s[_<metodo>]_contagem.mp4`` — vídeo anotado para conferência;
   * ``<video>_<inicio>s[_<metodo>]_eventos.csv`` — um evento por entrada/saída.
+
+Cada processamento é também registado como uma *execução* na base SQLite
+(``[dados].sqlite``), com os eventos gravados à medida que acontecem.
+``--continuar`` parte da última ocupação registada em vez da configuração.
 
 Uso:
     .\\.venv\\Scripts\\python.exe scripts\\contar.py --inicio 600 --duracao 120
@@ -37,6 +41,7 @@ from intelpark.config import (
 from intelpark.contagem import ContadorLinha, ContadorOrigemDestino, criar_contador
 from intelpark.deteccao import DetectorVeiculos, info_video, ler_frames
 from intelpark.ocupacao import Evento, Ocupacao, TipoEvento
+from intelpark.persistencia import BaseDados, NovaExecucao
 
 for _fluxo in (sys.stdout, sys.stderr):
     if hasattr(_fluxo, "reconfigure"):
@@ -65,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     analisador.add_argument("--invertido", action="store_true", help="Troca entradas e saídas (método linha).")
     analisador.add_argument("--ocupacao-inicial", type=int, help="Sobrepõe ocupacao_inicial.")
+    analisador.add_argument(
+        "--continuar", action="store_true",
+        help="Começa da última ocupação registada na base para este estacionamento.",
+    )
+    analisador.add_argument("--sem-base", action="store_true", help="Não gravar na base SQLite.")
     analisador.add_argument("--amostragem", type=int, help="Sobrepõe [deteccao].amostragem_frames.")
     analisador.add_argument(
         "--resolucao", type=int, help="Sobrepõe [deteccao].resolucao_inferencia (ex.: 1280)."
@@ -88,9 +98,23 @@ def main(argv: list[str] | None = None) -> int:
         if not video.is_file():
             video = config.dir_video / video.name
 
-        ocupacao_inicial = (
-            args.ocupacao_inicial if args.ocupacao_inicial is not None else est.ocupacao_inicial
-        )
+        base = None if args.sem_base else BaseDados(config.caminho_sqlite)
+        ocupacao_inicial = est.ocupacao_inicial
+        origem_ocupacao = "configuração"
+        if args.continuar:
+            if base is None:
+                raise ErroDeConfiguracao("--continuar precisa da base (não use --sem-base).")
+            anterior = base.ultima_ocupacao(est.chave)
+            if anterior is None:
+                print(f"[aviso] Sem execuções anteriores de '{est.nome}' na base; "
+                      "a usar a ocupação inicial da configuração.")
+            else:
+                ocupacao_inicial = min(anterior, capacidade)
+                origem_ocupacao = "última execução"
+        if args.ocupacao_inicial is not None:
+            ocupacao_inicial = args.ocupacao_inicial
+            origem_ocupacao = "linha de comando"
+        relogio = est.relogio
         ocupacao = Ocupacao(capacidade=capacidade, ocupacao_inicial=ocupacao_inicial)
         contador = criar_contador(
             est, ocupacao, linha=linha, frames_expiracao=config.rastreamento.limiar_perda_track
@@ -115,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"{est.nome} | {video.name} | trecho {_hms(args.inicio)} "
         f"+{_hms(duracao) if duracao else 'fim'} | método {est.metodo}, {geometria} | "
-        f"capacidade {capacidade}, ocupação inicial {ocupacao_inicial} | "
+        f"capacidade {capacidade}, ocupação inicial {ocupacao_inicial} ({origem_ocupacao}) | "
         f"inferência {cfg_det.resolucao_inferencia}px"
     )
 
@@ -149,26 +173,60 @@ def main(argv: list[str] | None = None) -> int:
     caminho_csv = Path(str(prefixo) + "_eventos.csv")
     arquivo_csv = caminho_csv.open("w", newline="", encoding="utf-8")
     csv_eventos = csv.writer(arquivo_csv)
-    csv_eventos.writerow(
-        ["instante_s", "instante", "tipo", "tracker_id", "ocupadas", "livres", "saturado"]
-    )
+    csv_eventos.writerow([
+        "instante_s", "instante", "hora_real", "tipo", "tracker_id",
+        "ocupadas", "livres", "saturado",
+    ])
+
+    if relogio is None:
+        print("[aviso] Relógio da gravação não calibrado: eventos sem hora real.")
+
+    execucao_id = None
+    if base is not None:
+        execucao_id = base.iniciar_execucao(NovaExecucao(
+            estacionamento=est.chave,
+            nome_estacionamento=est.nome,
+            video=video.name,
+            metodo=est.metodo,
+            capacidade=capacidade,
+            ocupacao_inicial=ocupacao_inicial,
+            trecho_inicio_s=args.inicio,
+            trecho_duracao_s=duracao,
+            parametros={
+                "modelo": cfg_det.modelo,
+                "classes": list(cfg_det.classes),
+                "confianca_minima": cfg_det.confianca_minima,
+                "resolucao_inferencia": cfg_det.resolucao_inferencia,
+                "amostragem_frames": cfg_det.amostragem_frames,
+                "limiar_perda_track": config.rastreamento.limiar_perda_track,
+                "portao": [list(p) for p in est.portao],
+                "linha": [list(linha.inicio), list(linha.fim), linha.sentido],
+                "origem_ocupacao": origem_ocupacao,
+            },
+        ))
+        print(f"Execução #{execucao_id} registada em {config.caminho_sqlite}")
 
     def registar(eventos: list[Evento]) -> None:
         for ev in eventos:
+            hora_real = relogio.texto(ev.instante_s) if relogio else None
             csv_eventos.writerow([
-                f"{ev.instante_s:.1f}", _hms(ev.instante_s), ev.tipo.value,
+                f"{ev.instante_s:.1f}", _hms(ev.instante_s), hora_real or "", ev.tipo.value,
                 ev.tracker_id, ev.ocupadas, ev.livres, int(ev.saturado),
             ])
+            if base is not None and execucao_id is not None:
+                base.registar_evento(execucao_id, est.chave, ev, capacidade, hora_real)
             marca = " (SATURADO)" if ev.saturado else ""
             seta = "->" if ev.tipo is TipoEvento.ENTRADA else "<-"
+            hora = f"  [{hora_real[11:]}]" if hora_real else ""
             print(
-                f"  {_hms(ev.instante_s)}  {seta} {ev.tipo.value:<7} id={ev.tracker_id:<5} "
+                f"  {_hms(ev.instante_s)}{hora}  {seta} {ev.tipo.value:<7} id={ev.tracker_id:<5} "
                 f"ocupadas={ev.ocupadas:>3}  livres={ev.livres:>3}{marca}"
             )
 
     n_frames = 0
     ultimo_instante = args.inicio
     inicio = time.perf_counter()
+    estado_final = "falhou"
     try:
         for frame in ler_frames(video, cfg_det.amostragem_frames, args.inicio, duracao):
             ultimo_instante = frame.instante_s
@@ -204,10 +262,17 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  ... {_hms(frame.instante_s)} ({n_frames} frames, {decorrido:.0f}s)")
 
         registar(contador.finalizar(ultimo_instante))
+        estado_final = "concluida"
+    except KeyboardInterrupt:
+        estado_final = "interrompida"
+        print(f"\nInterrompido em {_hms(ultimo_instante)}; os eventos até aqui ficam na base.")
     finally:
         arquivo_csv.close()
         if escritor is not None:
             escritor.release()
+        if base is not None and execucao_id is not None:
+            base.terminar_execucao(execucao_id, estado_final)
+            base.fechar()
 
     decorrido = time.perf_counter() - inicio
     seg_video = n_frames * cfg_det.amostragem_frames / info.fps
@@ -224,7 +289,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  eventos: {caminho_csv.relative_to(RAIZ_PROJETO)}")
     if escritor is not None:
         print(f"  vídeo: {Path(str(prefixo) + '_contagem.mp4').relative_to(RAIZ_PROJETO)}")
-    return 0
+    if execucao_id is not None:
+        print(f"  base: execução #{execucao_id} ({estado_final}) em {config.caminho_sqlite}")
+    return 0 if estado_final == "concluida" else 130
 
 
 if __name__ == "__main__":
