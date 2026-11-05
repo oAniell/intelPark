@@ -9,57 +9,78 @@
 [app]
 # Qual estacionamento está a ser processado nesta execução.
 # Deve corresponder a uma chave em [estacionamentos.*] abaixo.
-estacionamento_ativo = "estacionamento_1"
+estacionamento_ativo = "bloco_h"
 
 
 # ---------------------------------------------------------------------------
 # Estacionamentos
 #
-# O SENAI tem 3 estacionamentos. A Etapa 1/2 trabalha com um só; os outros
-# ficam declarados para quando forem calibrados.
+# O SENAI tem 3 estacionamentos, cada um com 2-3 câmaras (ver README). A
+# contagem usa só a câmara que vê a entrada/saída de cada um. Começa-se pelo
+# bloco H; os outros ficam declarados para quando forem calibrados.
 # ---------------------------------------------------------------------------
 
-[estacionamentos.estacionamento_1]
-nome = "Estacionamento 1"
+[estacionamentos.bloco_h]
+nome = "Estacionamento H"
 
-# PENDENTE: contar as vagas no local. 0 significa "ainda não configurado" e o
-# sistema recusa-se a calcular ocupação enquanto não for um valor positivo.
-capacidade_total = 0
+# PROVISÓRIO: 60 é um valor de trabalho até as vagas serem contadas no local.
+# 0 significa "ainda não configurado" e o sistema recusa-se a calcular ocupação.
+capacidade_total = 60
 
-# PENDENTE: número de veículos já no pátio no instante em que o processamento
-# começa. Validar manualmente num frame conhecido do vídeo (ver Etapa 2).
-ocupacao_inicial = 0
+# PROVISÓRIO: número de veículos já no pátio no instante em que o processamento
+# começa (~18h). 40 é um valor de trabalho até ser conferido no local.
+ocupacao_inicial = 40
 
-# Ficheiro de vídeo usado para este estacionamento, relativo a [video].diretorio.
-video = ""
+# Câmara "Estac. H 1": é a que filma a entrada/saída do bloco H.
+video = "corte_ch96.mp4"
+
+# Método de contagem: "origem_destino" ou "linha" (ver README). No bloco H a
+# linha fica no portão, onde a deteção falha (veículos pequenos, faróis a
+# ofuscar): rastros começam/acabam em cima da linha e o cruzamento perde-se.
+# Origem/destino só precisa de saber onde cada trajetória nasce e termina.
+metodo = "origem_destino"
+
+# Zona do portão, ao fundo do corredor (pontos x, y em pixels do frame).
+# Entrada = trajetória que nasce aqui e termina fora; saída = o inverso.
+# Os carros estacionados na fileira do fundo têm de ficar FORA da zona, senão
+# a saída deles nasce e termina dentro dela e não é contada.
+[estacionamentos.bloco_h.portao]
+poligono = [[870, 0], [1060, 0], [1190, 230], [830, 230]]
 
 # Linha virtual de contagem, em coordenadas de pixel do frame (x, y).
-# PENDENTE: calibrar na Etapa 2 com um frame real.
-[estacionamentos.estacionamento_1.linha]
-inicio = [0, 0]
-fim = [0, 0]
-# Como interpretar o sentido do cruzamento. "normal" = supervision.LineZone.in_count
-# conta entradas; "invertido" troca entradas e saídas. Ajustar após ver o vídeo.
+# Calibrar com scripts/calibrar_linha.py sobre um frame real.
+# Entrada e saída partilham o portão ao fundo do corredor: quem vem em direção
+# à câmara está a entrar, quem se afasta está a sair. A linha fica logo após o
+# portão (antes da fileira de vagas do fundo, senão quem estaciona lá não seria
+# contado) e é traçada da direita para a esquerda, para que o "in" do
+# supervision.LineZone aponte para a câmara (= entrada).
+[estacionamentos.bloco_h.linha]
+inicio = [1150, 100]
+fim = [860, 100]
+# "normal" = o "in" do supervision.LineZone conta como entrada; "invertido"
+# troca entradas e saídas.
 sentido = "normal"
 
-[estacionamentos.estacionamento_2]
-nome = "Estacionamento 2"
-capacidade_total = 0
+[estacionamentos.bloco_ab]
+nome = "Estacionamento A/B"
+capacidade_total = 60  # PROVISÓRIO
 ocupacao_inicial = 0
+# PENDENTE: confirmar qual câmara (ch87 ou ch88) vê a entrada.
 video = ""
 
-[estacionamentos.estacionamento_2.linha]
+[estacionamentos.bloco_ab.linha]
 inicio = [0, 0]
 fim = [0, 0]
 sentido = "normal"
 
-[estacionamentos.estacionamento_3]
-nome = "Estacionamento 3"
-capacidade_total = 0
+[estacionamentos.bloco_c]
+nome = "Estacionamento C"
+capacidade_total = 60  # PROVISÓRIO
 ocupacao_inicial = 0
+# PENDENTE: confirmar qual câmara (ch92 ou ch93) vê a entrada.
 video = ""
 
-[estacionamentos.estacionamento_3.linha]
+[estacionamentos.bloco_c.linha]
 inicio = [0, 0]
 fim = [0, 0]
 sentido = "normal"
@@ -79,8 +100,9 @@ device = "cpu"
 confianca_minima = 0.30
 resolucao_inferencia = 640
 
-# Classes COCO de veículos: 2=carro, 3=mota, 5=autocarro, 7=camião
-classes = [2, 3, 5, 7]
+# Classes COCO a detetar. Só carros (2): motas (3), autocarros (5) e camiões (7)
+# ficam de fora por decisão do projeto — não ocupam as vagas contabilizadas.
+classes = [2]
 
 # Processar 1 em cada N frames. 1 = todos os frames.
 # Num vídeo a 30 fps, N=3 dá ~10 fps efetivos, suficiente para veículos lentos

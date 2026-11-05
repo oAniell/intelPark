@@ -1,0 +1,202 @@
+"""Contagem de entradas e saídas (Etapa 2).
+
+Dois métodos, com a mesma interface (``atualizar`` por frame, ``finalizar`` no
+fim do vídeo), escolhidos por ``[estacionamentos.*].metodo``:
+
+``ContadorLinha`` — ``supervision.LineZone``: conta quando a base da caixa de
+um veículo atravessa uma linha virtual. Simples, mas exige que o rastreamento
+*veja* o cruzamento.
+
+``ContadorOrigemDestino`` — classifica cada trajetória pela zona onde nasce e
+onde termina. Criado porque, no bloco H, a linha fica no portão, onde a deteção
+é pior (veículos pequenos, faróis a ofuscar a câmara): os rastros começam ou
+acabam mesmo em cima da linha e o cruzamento perde-se.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+import supervision as sv
+
+from intelpark.config import Estacionamento, Linha
+from intelpark.ocupacao import Evento, Ocupacao, TipoEvento
+
+# Ponto da caixa usado para decidir de que lado da linha o veículo está. A base
+# da caixa é o ponto mais próximo do chão: numa câmara rasante é o que melhor
+# representa a posição real do veículo.
+ANCORA = sv.Position.BOTTOM_CENTER
+
+
+class ContadorLinha:
+    def __init__(
+        self,
+        linha: Linha,
+        ocupacao: Ocupacao,
+        frames_minimos_cruzamento: int = 2,
+    ) -> None:
+        linha.exigir_calibrada()
+        self.linha = linha
+        self.ocupacao = ocupacao
+        # minimum_crossing_threshold: o veículo tem de ficar N frames processados
+        # do outro lado antes de o cruzamento contar. Filtra o "tremor" da caixa
+        # de carros parados em cima da linha.
+        self.zona = sv.LineZone(
+            start=sv.Point(*linha.inicio),
+            end=sv.Point(*linha.fim),
+            triggering_anchors=(ANCORA,),
+            minimum_crossing_threshold=frames_minimos_cruzamento,
+        )
+
+    def atualizar(self, deteccoes: sv.Detections, instante_s: float) -> list[Evento]:
+        if len(deteccoes) == 0 or deteccoes.tracker_id is None:
+            return []
+
+        cruzou_in, cruzou_out = self.zona.trigger(deteccoes)
+        if self.linha.invertida:
+            cruzou_in, cruzou_out = cruzou_out, cruzou_in
+
+        eventos: list[Evento] = []
+        for i in range(len(deteccoes)):
+            tid = int(deteccoes.tracker_id[i])
+            if cruzou_in[i]:
+                eventos.append(self.ocupacao.registar(TipoEvento.ENTRADA, instante_s, tid))
+            if cruzou_out[i]:
+                eventos.append(self.ocupacao.registar(TipoEvento.SAIDA, instante_s, tid))
+        return eventos
+
+    def finalizar(self, instante_s: float) -> list[Evento]:  # noqa: ARG002
+        return []
+
+
+@dataclass
+class _Trajetoria:
+    inicio_s: float
+    inicio_xy: tuple[float, float]
+    nasceu_no_portao: bool
+    pre_existente: bool
+    fim_s: float = 0.0
+    fim_xy: tuple[float, float] = (0.0, 0.0)
+    ultimo_frame: int = 0
+    pontos: int = 0
+
+
+class ContadorOrigemDestino:
+    """Entrada/saída pela origem e destino de cada trajetória.
+
+    * **entrada** — a trajetória nasce na zona do portão e termina fora dela;
+    * **saída** — nasce fora da zona do portão e termina dentro dela;
+    * nasce e termina do mesmo lado (manobra, carro estacionado) — nada.
+
+    Uma trajetória só é classificada quando termina, isto é, quando o seu
+    ``tracker_id`` deixa de aparecer durante ``frames_expiracao`` frames
+    processados (ou no fim do vídeo, via ``finalizar``). Por isso os eventos
+    chegam com alguns segundos de atraso, mas com o instante real: a entrada
+    leva o instante em que o veículo apareceu, a saída o instante em que
+    desapareceu.
+
+    Filtros: deslocamento mínimo entre origem e destino (descarta caixas a
+    tremer) e número mínimo de observações (descarta deteções espúrias).
+    Trajetórias já presentes no primeiro frame não geram entrada: são veículos
+    que estavam no pátio quando o processamento começou.
+    """
+
+    def __init__(
+        self,
+        portao: tuple[tuple[int, int], ...],
+        ocupacao: Ocupacao,
+        frames_expiracao: int = 30,
+        deslocamento_minimo_px: float = 150.0,
+        observacoes_minimas: int = 3,
+    ) -> None:
+        if len(portao) < 3:
+            raise ValueError("a zona do portão precisa de pelo menos 3 pontos")
+        self.portao = np.array(portao, dtype=np.int32)
+        self.ocupacao = ocupacao
+        self.frames_expiracao = frames_expiracao
+        self.deslocamento_minimo_px = deslocamento_minimo_px
+        self.observacoes_minimas = observacoes_minimas
+        self._ativas: dict[int, _Trajetoria] = {}
+        self._frame = 0
+
+    def no_portao(self, x: float, y: float) -> bool:
+        return cv2.pointPolygonTest(self.portao, (float(x), float(y)), False) >= 0
+
+    def atualizar(self, deteccoes: sv.Detections, instante_s: float) -> list[Evento]:
+        self._frame += 1
+        if len(deteccoes) and deteccoes.tracker_id is not None:
+            ancoras = deteccoes.get_anchors_coordinates(ANCORA)
+            for tid, (x, y) in zip(deteccoes.tracker_id, ancoras):
+                tid = int(tid)
+                traj = self._ativas.get(tid)
+                if traj is None:
+                    traj = self._ativas[tid] = _Trajetoria(
+                        inicio_s=instante_s,
+                        inicio_xy=(float(x), float(y)),
+                        nasceu_no_portao=self.no_portao(x, y),
+                        pre_existente=self._frame == 1,
+                    )
+                traj.fim_s = instante_s
+                traj.fim_xy = (float(x), float(y))
+                traj.ultimo_frame = self._frame
+                traj.pontos += 1
+
+        expiradas = [
+            tid for tid, t in self._ativas.items()
+            if self._frame - t.ultimo_frame > self.frames_expiracao
+        ]
+        return self._encerrar(expiradas)
+
+    def finalizar(self, instante_s: float) -> list[Evento]:  # noqa: ARG002
+        """Classifica as trajetórias ainda ativas no fim do vídeo/trecho."""
+        return self._encerrar(list(self._ativas))
+
+    def _encerrar(self, tids: list[int]) -> list[Evento]:
+        pendentes: list[tuple[float, TipoEvento, int]] = []
+        for tid in tids:
+            traj = self._ativas.pop(tid)
+            tipo = self._classificar(traj)
+            if tipo is TipoEvento.ENTRADA:
+                pendentes.append((traj.inicio_s, tipo, tid))
+            elif tipo is TipoEvento.SAIDA:
+                pendentes.append((traj.fim_s, tipo, tid))
+        pendentes.sort()
+        return [self.ocupacao.registar(tipo, t, tid) for t, tipo, tid in pendentes]
+
+    def _classificar(self, traj: _Trajetoria) -> TipoEvento | None:
+        if traj.pontos < self.observacoes_minimas:
+            return None
+        dx = traj.fim_xy[0] - traj.inicio_xy[0]
+        dy = traj.fim_xy[1] - traj.inicio_xy[1]
+        if np.hypot(dx, dy) < self.deslocamento_minimo_px:
+            return None
+        terminou_no_portao = self.no_portao(*traj.fim_xy)
+        if traj.nasceu_no_portao and not terminou_no_portao and not traj.pre_existente:
+            return TipoEvento.ENTRADA
+        if not traj.nasceu_no_portao and terminou_no_portao:
+            return TipoEvento.SAIDA
+        return None
+
+
+Contador = ContadorLinha | ContadorOrigemDestino
+
+
+def criar_contador(
+    est: Estacionamento,
+    ocupacao: Ocupacao,
+    linha: Linha | None = None,
+    frames_expiracao: int = 30,
+) -> Contador:
+    """Instancia o contador do método configurado para o estacionamento.
+
+    ``linha`` permite sobrepor a linha da configuração (testes de calibração).
+    ``frames_expiracao`` deve acompanhar o ``track_buffer`` do ByteTrack: antes
+    disso o tracker ainda pode recuperar o mesmo ID.
+    """
+    if est.metodo == "origem_destino":
+        return ContadorOrigemDestino(
+            est.exigir_portao(), ocupacao, frames_expiracao=frames_expiracao
+        )
+    return ContadorLinha(linha or est.linha, ocupacao)

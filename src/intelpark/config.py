@@ -23,6 +23,8 @@ RAIZ_PROJETO = Path(__file__).resolve().parents[2]
 CAMINHO_CONFIG = RAIZ_PROJETO / "config" / "intelpark.toml"
 CAMINHO_CONFIG_EXEMPLO = RAIZ_PROJETO / "config" / "intelpark.example.toml"
 
+METODOS_CONTAGEM = {"linha", "origem_destino"}
+
 
 class ErroDeConfiguracao(RuntimeError):
     """A configuração está ausente, malformada ou incompleta."""
@@ -65,6 +67,19 @@ class Estacionamento:
     ocupacao_inicial: int
     video: str
     linha: Linha
+    # "linha" (supervision.LineZone) ou "origem_destino" (zona do portão).
+    metodo: str = "linha"
+    # Polígono da zona do portão, usado por metodo = "origem_destino".
+    portao: tuple[tuple[int, int], ...] = ()
+
+    def exigir_portao(self) -> tuple[tuple[int, int], ...]:
+        if len(self.portao) < 3:
+            raise ErroDeConfiguracao(
+                f"'{self.nome}' usa metodo = \"origem_destino\" mas a zona do portão "
+                "não está definida. Indique pelo menos 3 pontos em "
+                f"[estacionamentos.{self.chave}.portao].poligono."
+            )
+        return self.portao
 
     @property
     def capacidade_definida(self) -> bool:
@@ -88,7 +103,7 @@ class Deteccao:
     device: str = "cpu"
     confianca_minima: float = 0.30
     resolucao_inferencia: int = 640
-    classes: tuple[int, ...] = (2, 3, 5, 7)
+    classes: tuple[int, ...] = (2,)  # só carros
     amostragem_frames: int = 1
 
 
@@ -187,12 +202,28 @@ def _ler_estacionamento(chave: str, bruto: dict[str, Any]) -> Estacionamento:
             f"capacidade_total ({capacidade})."
         )
 
+    metodo = str(bruto.get("metodo", "linha"))
+    if metodo not in METODOS_CONTAGEM:
+        raise ErroDeConfiguracao(
+            f"{contexto}.metodo: deve ser um de {sorted(METODOS_CONTAGEM)}, obtido {metodo!r}."
+        )
+
+    portao_bruto = bruto.get("portao", {})
+    if not isinstance(portao_bruto, dict):
+        raise ErroDeConfiguracao(f"{contexto}.portao: esperada uma tabela TOML.")
+    portao = tuple(
+        _par_de_coordenadas(p, f"{contexto}.portao.poligono[{i}]")
+        for i, p in enumerate(portao_bruto.get("poligono", []))
+    )
+
     return Estacionamento(
         chave=chave,
         nome=str(bruto.get("nome", chave)),
         capacidade_total=capacidade,
         ocupacao_inicial=ocupacao_inicial,
         video=str(bruto.get("video", "")),
+        metodo=metodo,
+        portao=portao,
         linha=Linha(
             inicio=_par_de_coordenadas(
                 linha_bruta.get("inicio", [0, 0]), f"{contexto}.linha.inicio"
@@ -269,7 +300,7 @@ def carregar_config(caminho: Path | str | None = None) -> Config:
         device=str(det_bruta.get("device", "cpu")),
         confianca_minima=confianca,
         resolucao_inferencia=int(det_bruta.get("resolucao_inferencia", 640)),
-        classes=tuple(int(c) for c in det_bruta.get("classes", (2, 3, 5, 7))),
+        classes=tuple(int(c) for c in det_bruta.get("classes", (2,))),
         amostragem_frames=amostragem,
     )
 

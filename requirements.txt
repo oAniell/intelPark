@@ -15,8 +15,11 @@ opencv-python==5.0.0.93
 ultralytics==8.4.191
 
 # --- Etapa 2: rastreamento e contagem por linha virtual ---
-# Fornece ByteTrack e LineZone.
+# Fornece o LineZone; o ByteTrack vem do ultralytics.
 supervision==0.31.2
+# Exigido pelo ByteTrack do ultralytics (o supervision 0.26+ deixou de trazer
+# o seu próprio ByteTrack). O ultralytics instala-o sozinho se faltar.
+lap==0.5.14
 
 # --- Etapa 3: persistência ---
 # SQLite vem na biblioteca padrão do Python (módulo sqlite3): sem dependência.
