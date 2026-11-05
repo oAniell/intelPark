@@ -108,6 +108,7 @@ O trabalho será feito incrementalmente. Cada etapa deve ser validada antes de a
 ## Riscos e decisões a validar
 
 - **Oclusão e rastreamento:** IDs de rastreamento podem mudar ou perder-se, causando contagens incorretas; a linha e a configuração do tracker devem ser validadas com vídeos reais.
+  - *Decisão (Etapa 2, bloco H):* a validação com a câmara `ch96` mostrou que a linha virtual, por ter de ficar no portão, cai onde a deteção é pior (veículos distantes, faróis a ofuscar): perderam-se 3 passagens numa hora e uma manobra gerou 4 eventos. Adotou-se a contagem por **origem/destino da trajetória** (zona do portão vs. pátio), que tolera rastros que começam ou acabam tarde. O `LineZone` continua disponível (`metodo = "linha"`) para comparação e para pátios onde a linha fique numa zona de boa deteção.
 - **Contagem acumulada:** erros de entradas/saídas acumulam-se. Deve ser documentado como a ocupação inicial é definida e como se recupera de interrupções.
 - **Capacidade:** confirmar a capacidade total e o tratamento quando a contagem ultrapassar os limites esperados.
 - **Processamento de vídeos:** decidir se o primeiro protótipo processa vídeos offline ou tenta simular operação em tempo real.
