@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 import time
 from dataclasses import replace
@@ -89,6 +90,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Detectar apenas nesta região (x1 y1 x2 y2) à resolução nativa.",
     )
     analisador.add_argument("--sem-video", action="store_true", help="Não gravar vídeo anotado.")
+    analisador.add_argument(
+        "--resumo-json", type=Path,
+        help="Grava o resumo final (entradas, saídas, ocupação) neste ficheiro JSON.",
+    )
     args = analisador.parse_args(argv)
 
     try:
@@ -280,6 +285,24 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  eventos: {caminho_csv.relative_to(RAIZ_PROJETO)}")
     if escritor is not None:
         print(f"  vídeo: {Path(str(prefixo) + '_contagem.mp4').relative_to(RAIZ_PROJETO)}")
+    if args.resumo_json:
+        args.resumo_json.parent.mkdir(parents=True, exist_ok=True)
+        args.resumo_json.write_text(
+            json.dumps(
+                {
+                    "estacionamento": config.estacionamento_ativo,
+                    "entradas": ocupacao.entradas,
+                    "saidas": ocupacao.saidas,
+                    "ocupadas": ocupacao.ocupadas,
+                    "livres": ocupacao.livres,
+                    "capacidade": capacidade,
+                    "eventos_csv": str(caminho_csv.relative_to(RAIZ_PROJETO)),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
     return 0
 
 
