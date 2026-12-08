@@ -5,6 +5,10 @@ pipeline de contagem do contar.py de forma independente. Usamos subprocess
 (processos, nao threads) porque a inferencia YOLO e CPU-bound e o GIL do
 Python serializaria threads.
 
+Cada contar.py grava o seu resumo final em output/status/<bloco>.json (e o
+log em output/status/<bloco>.log); no fim o orquestrador junta esses resumos
+num status consolidado em output/status.json.
+
 Uso:
     .\\.venv\\Scripts\\python.exe scripts\\start_cameras.py
     .\\.venv\\Scripts\\python.exe scripts\\start_cameras.py --inicio 30 --duracao 60
@@ -13,7 +17,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
-import csv
+import json
 import os
 import subprocess
 import sys
@@ -32,24 +36,16 @@ RECORTES: dict[str, tuple[int, int, int, int] | None] = {
     "bloco_c":  (1000, 0, 1920, 480),
 }
 
+DIR_RESUMOS = RAIZ_PROJETO / "output" / "status"
 
-def ler_csv_eventos(caminho: Path) -> tuple[int, int, int]:
-    """Lê o CSV de eventos e retorna (entradas, saidas, ocupacao_final)."""
+
+def ultima_linha_util(caminho: Path) -> str:
+    """Ultima linha nao vazia do log de um bloco (normalmente a mensagem de erro)."""
     if not caminho.exists():
-        return 0, 0, 0
-    entradas = 0
-    saidas = 0
-    ocupadas = 0
-    with caminho.open("r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            if row["tipo"] == "entrada":
-                entradas += 1
-                ocupadas = int(row["ocupadas"])
-            elif row["tipo"] == "saida":
-                saidas += 1
-                ocupadas = int(row["ocupadas"])
-    return entradas, saidas, ocupadas
+        return "sem log"
+    linhas = caminho.read_text(encoding="utf-8", errors="replace").splitlines()
+    linhas = [linha.strip() for linha in linhas if linha.strip()]
+    return linhas[-1] if linhas else "terminou sem mensagem"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,50 +57,67 @@ def main(argv: list[str] | None = None) -> int:
 
     config = carregar_config()
     python = sys.executable
-    env = {**os.environ, "PYTHONPATH": "src"}
+    env = {**os.environ, "PYTHONPATH": "src", "PYTHONIOENCODING": "utf-8"}
+    DIR_RESUMOS.mkdir(parents=True, exist_ok=True)
 
     print("\n🚀 Iniciando processamento dos estacionamentos...\n")
     processos = []
     for chave in config.estacionamentos:
+        resumo = DIR_RESUMOS / f"{chave}.json"
+        log = DIR_RESUMOS / f"{chave}.log"
+        resumo.unlink(missing_ok=True)  # nao reaproveitar o resultado de uma execucao antiga
         cmd = [python, str(RAIZ_PROJETO / "scripts" / "contar.py"),
                "--estacionamento", chave,
                "--inicio", str(args.inicio),
-               "--duracao", str(args.duracao)]
+               "--duracao", str(args.duracao),
+               "--resumo-json", str(resumo)]
         if not args.com_video:
             cmd.append("--sem-video")
         recorte = RECORTES.get(chave)
         if recorte:
             cmd += ["--recorte", *[str(v) for v in recorte]]
-        print(f"  -> {chave}: {' '.join(cmd[1:])}")
-        processos.append((chave, subprocess.Popen(cmd, env=env, cwd=RAIZ_PROJETO)))
+        print(f"  -> {chave}  (log: {log.relative_to(RAIZ_PROJETO)})")
+        arquivo_log = log.open("w", encoding="utf-8")
+        proc = subprocess.Popen(
+            cmd, env=env, cwd=RAIZ_PROJETO, stdout=arquivo_log, stderr=subprocess.STDOUT
+        )
+        processos.append((chave, proc, arquivo_log))
 
     inicio = time.perf_counter()
     falhas = []
-    for chave, proc in processos:
+    for chave, proc, arquivo_log in processos:
         proc.wait()
+        arquivo_log.close()
         if proc.returncode != 0:
             falhas.append(chave)
     decorrido = time.perf_counter() - inicio
 
     print(f"\n⏱️  {len(processos)} câmeras processadas em {decorrido:.0f}s\n")
-    if falhas:
-        print(f"  ⚠️  Falharam: {', '.join(falhas)}\n")
 
-    # Montar o status consolidado
+    # Montar o status consolidado a partir do resumo que cada contar.py gravou
     status_blocos = []
     for chave, est in config.estacionamentos.items():
-        csv_path = RAIZ_PROJETO / "output" / "contagem" / f"{est.video.rsplit('.', 1)[0]}_{int(args.inicio)}s_origem_destino_eventos.csv"
-        entradas, saidas, ocupadas = ler_csv_eventos(csv_path)
-        livres = est.capacidade_total - ocupadas
+        resumo = DIR_RESUMOS / f"{chave}.json"
+        if chave in falhas or not resumo.exists():
+            erro = ultima_linha_util(DIR_RESUMOS / f"{chave}.log")
+            print(f"  ❌ {chave}: {erro}")
+            status_blocos.append(StatusBloco(
+                chave=chave, nome=est.nome, ocupadas=0, livres=0,
+                capacidade=est.capacidade_total, erro=erro,
+            ))
+            continue
+        dados = json.loads(resumo.read_text(encoding="utf-8"))
         status_blocos.append(StatusBloco(
             chave=chave,
             nome=est.nome,
-            ocupadas=ocupadas,
-            livres=livres,
-            capacidade=est.capacidade_total,
-            entradas=entradas,
-            saidas=saidas,
+            ocupadas=dados["ocupadas"],
+            livres=dados["livres"],
+            capacidade=dados["capacidade"],
+            entradas=dados["entradas"],
+            saidas=dados["saidas"],
         ))
+    if falhas:
+        print()
 
     status_geral = StatusGeral(blocos=status_blocos)
 

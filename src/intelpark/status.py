@@ -16,6 +16,7 @@ class StatusBloco:
     capacidade: int
     entradas: int = 0
     saidas: int = 0
+    erro: str | None = None  # preenchido quando o processamento do bloco falhou
 
     @property
     def taxa(self) -> float:
@@ -23,6 +24,8 @@ class StatusBloco:
 
     @property
     def status_emoji(self) -> str:
+        if self.erro:
+            return "❌"
         if self.ocupadas == 0:
             return "🟢"
         if self.taxa < 0.5:
@@ -33,10 +36,10 @@ class StatusBloco:
 
     @property
     def status_texto(self) -> str:
+        if self.erro:
+            return "ERRO"
         if self.ocupadas == 0:
             return "Vazio"
-        if self.taxa < 0.5:
-            return f"{int(self.taxa * 100)}% ocupado"
         if self.taxa < 0.9:
             return f"{int(self.taxa * 100)}% ocupado"
         return "LOTADO"
@@ -52,6 +55,7 @@ class StatusBloco:
             "entradas": self.entradas,
             "saidas": self.saidas,
             "status": self.status_texto,
+            "erro": self.erro,
         }
 
 
@@ -61,16 +65,21 @@ class StatusGeral:
     blocos: list[StatusBloco]
 
     @property
+    def blocos_ok(self) -> list[StatusBloco]:
+        """Blocos processados com sucesso (os totais ignoram os que falharam)."""
+        return [b for b in self.blocos if not b.erro]
+
+    @property
     def total_ocupadas(self) -> int:
-        return sum(b.ocupadas for b in self.blocos)
+        return sum(b.ocupadas for b in self.blocos_ok)
 
     @property
     def total_livres(self) -> int:
-        return sum(b.livres for b in self.blocos)
+        return sum(b.livres for b in self.blocos_ok)
 
     @property
     def total_capacidade(self) -> int:
-        return sum(b.capacidade for b in self.blocos)
+        return sum(b.capacidade for b in self.blocos_ok)
 
     @property
     def taxa_geral(self) -> float:
@@ -89,23 +98,42 @@ class StatusGeral:
         return json.dumps(self.to_dict(), indent=2, ensure_ascii=False)
 
     def formatar_console(self) -> str:
-        """Formata o status para exibição no terminal."""
-        linhas = []
-        linhas.append("╔══════════════════════════════════════════════════════════╗")
-        linhas.append("║  🅿️  IntelPark - Status dos Estacionamentos             ║")
-        linhas.append("╠══════════════════════════════════════════════════════════╣")
-        linhas.append("║  Bloco       │ Ocupadas │ Livres │ Status               ║")
-        linhas.append("║  ────────────┼──────────┼────────┼──────────            ║")
-        for bloco in self.blocos:
-            nome = bloco.nome.ljust(12)
-            ocupadas = f"{bloco.ocupadas}/{bloco.capacidade}".ljust(8)
-            livres = str(bloco.livres).ljust(6)
-            status = f"{bloco.status_emoji} {bloco.status_texto}".ljust(20)
-            linhas.append(f"║  {nome} │ {ocupadas} │ {livres} │ {status} ║")
-        linhas.append("╠══════════════════════════════════════════════════════════╣")
+        """Formata o status para exibição no terminal (largura ajustada aos nomes)."""
+        larg_nome = max([len("Bloco"), *(len(b.nome) for b in self.blocos)])
+        larg_ocup = max([len("Ocupadas"), *(len(f"{b.ocupadas}/{b.capacidade}") for b in self.blocos)])
+        larg_livres = max([len("Livres"), *(len(str(b.livres)) for b in self.blocos)])
+        larg_status = max([len("Status"), *(len(b.status_texto) + 3 for b in self.blocos)])
+
+        def linha_tabela(nome: str, ocup: str, livres: str, status: str) -> str:
+            return (
+                f"  {nome.ljust(larg_nome)} │ {ocup.ljust(larg_ocup)} │ "
+                f"{livres.ljust(larg_livres)} │ {status.ljust(larg_status)}"
+            )
+
+        cabecalho = linha_tabela("Bloco", "Ocupadas", "Livres", "Status")
+        largura = len(cabecalho)
+        linhas = [
+            "═" * largura,
+            "  IntelPark - Status dos Estacionamentos",
+            "═" * largura,
+            cabecalho,
+            "  " + "─" * (largura - 2),
+        ]
+        for b in self.blocos:
+            if b.erro:
+                linhas.append(linha_tabela(b.nome, "-", "-", f"{b.status_emoji} {b.status_texto}"))
+            else:
+                linhas.append(linha_tabela(
+                    b.nome, f"{b.ocupadas}/{b.capacidade}", str(b.livres),
+                    f"{b.status_emoji} {b.status_texto}",
+                ))
+        linhas.append("═" * largura)
         linhas.append(
-            f"║  Total: {self.total_livres} vagas livres de {self.total_capacidade} "
-            f"({int(self.taxa_geral * 100)}% ocupado){' ' * 10}║"
+            f"  Total: {self.total_livres} vagas livres de {self.total_capacidade} "
+            f"({int(self.taxa_geral * 100)}% ocupado)"
         )
-        linhas.append("╚══════════════════════════════════════════════════════════╝")
+        falhas = [b for b in self.blocos if b.erro]
+        if falhas:
+            linhas.append(f"  (sem contar: {', '.join(b.nome for b in falhas)})")
+        linhas.append("═" * largura)
         return "\n".join(linhas)
