@@ -23,12 +23,13 @@ import argparse
 import sys
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
 import supervision as sv
 
-from intelpark.config import ErroDeConfiguracao, carregar_config
+from intelpark.config import METODOS_CONTAGEM, ErroDeConfiguracao, carregar_config
 from intelpark.contagem import ContadorLinha, ContadorOrigemDestino, criar_contador
 from intelpark.deteccao import DetectorVeiculos, info_video, ler_frames
 from intelpark.ocupacao import Evento, Ocupacao, TipoEvento
@@ -71,11 +72,16 @@ def main(argv: list[str] | None = None) -> int:
     analisador.add_argument("--video", help="Sobrepõe o vídeo do estacionamento ativo.")
     analisador.add_argument("--inicio", default="0", help="Início (ss, mm:ss ou hh:mm:ss).")
     analisador.add_argument("--duracao", type=float, default=0, help="Duração (s); 0 = até ao fim.")
+    analisador.add_argument(
+        "--metodo", choices=sorted(METODOS_CONTAGEM), help="Sobrepõe o método da configuração."
+    )
     args = analisador.parse_args(argv)
 
     try:
         config = carregar_config()
         est = config.ativo
+        if args.metodo:
+            est = replace(est, metodo=args.metodo)
         video = Path(args.video) if args.video else config.caminho_video()
         if not video.is_absolute() and not video.is_file():
             video = config.dir_video / video.name
