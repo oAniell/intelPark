@@ -13,6 +13,8 @@ Uso:
     .\\.venv\\Scripts\\python.exe scripts\\contar.py --inicio 600 --duracao 120
     .\\.venv\\Scripts\\python.exe scripts\\contar.py --metodo linha --linha 400 700 1500 700
     .\\.venv\\Scripts\\python.exe scripts\\contar.py --duracao 0 --sem-video    # vídeo inteiro
+    .\\.venv\\Scripts\\python.exe scripts\\contar.py --recorte 1000 0 1920 480  # detectar só numa região
+    .\\.venv\\Scripts\\python.exe scripts\\contar.py --estacionamento bloco_h   # sobrescreve o ativo
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import cv2
+import numpy as np
 import supervision as sv
 
 from intelpark.config import (
@@ -49,12 +52,24 @@ def _hms(segundos: float) -> str:
     return f"{h:d}:{m:02d}:{s:02d}"
 
 
+def _aplicar_recorte(det, x1: int, y1: int) -> None:
+    """Soma o offset do recorte às caixas de detecção (modifica inplace)."""
+    if len(det) == 0:
+        return
+    offset = np.array([x1, y1, x1, y1], dtype=det.xyxy.dtype)
+    det.xyxy = det.xyxy + offset
+
+
 def main(argv: list[str] | None = None) -> int:
     analisador = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     analisador.add_argument("--video", help="Sobrepõe o vídeo do estacionamento ativo.")
     analisador.add_argument("--inicio", type=float, default=0.0, help="Início do trecho (s).")
     analisador.add_argument(
         "--duracao", type=float, default=120.0, help="Duração do trecho (s); 0 = até ao fim."
+    )
+    analisador.add_argument(
+        "--estacionamento",
+        help="Sobrepõe o estacionamento ativo do config (ex.: bloco_h, bloco_c).",
     )
     analisador.add_argument(
         "--metodo", choices=sorted(METODOS_CONTAGEM), help="Sobrepõe o método da configuração."
@@ -69,11 +84,27 @@ def main(argv: list[str] | None = None) -> int:
     analisador.add_argument(
         "--resolucao", type=int, help="Sobrepõe [deteccao].resolucao_inferencia (ex.: 1280)."
     )
+    analisador.add_argument(
+        "--recorte", type=int, nargs=4, metavar=("X1", "Y1", "X2", "Y2"),
+        help="Detectar apenas nesta região (x1 y1 x2 y2) à resolução nativa.",
+    )
     analisador.add_argument("--sem-video", action="store_true", help="Não gravar vídeo anotado.")
     args = analisador.parse_args(argv)
 
     try:
         config = carregar_config()
+
+        # Sobrescrever o estacionamento ativo se --estacionamento foi fornecido
+        if args.estacionamento:
+            if args.estacionamento not in config.estacionamentos:
+                disponiveis = ", ".join(sorted(config.estacionamentos))
+                print(
+                    f"Erro: estacionamento '{args.estacionamento}' não encontrado. "
+                    f"Disponíveis: {disponiveis}"
+                )
+                return 1
+            config = replace(config, estacionamento_ativo=args.estacionamento)
+
         est = config.ativo
         if args.metodo:
             est = replace(est, metodo=args.metodo)
@@ -108,6 +139,17 @@ def main(argv: list[str] | None = None) -> int:
 
     info = info_video(video)
     duracao = args.duracao or None
+
+    # Configuração do recorte
+    recorte = args.recorte  # (x1, y1, x2, y2) ou None
+    if recorte:
+        rx1, ry1, rx2, ry2 = recorte
+        print(f"Recorte ativo: x={rx1}-{rx2}, y={ry1}-{ry2} ({rx2-rx1}x{ry2-ry1}px)")
+    else:
+        rx1 = ry1 = 0
+        rx2 = info.largura
+        ry2 = info.altura
+
     if isinstance(contador, ContadorLinha):
         geometria = f"linha {linha.inicio}->{linha.fim} ({linha.sentido})"
     else:
@@ -172,7 +214,21 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for frame in ler_frames(video, cfg_det.amostragem_frames, args.inicio, duracao):
             ultimo_instante = frame.instante_s
-            det = detector.rastrear(frame.imagem)
+
+            # Recortar o frame antes da detecção (se --recorte foi fornecido)
+            if recorte:
+                frame_recortado = frame.imagem[ry1:ry2, rx1:rx2]
+            else:
+                frame_recortado = frame.imagem
+
+            # Detectar e rastrear no frame recortado
+            det = detector.rastrear(frame_recortado)
+
+            # Ajustar as coordenadas das caixas de volta para o frame original
+            if recorte and len(det) > 0:
+                _aplicar_recorte(det, rx1, ry1)
+
+            # Atualizar o contador (trabalha com coordenadas do frame original)
             registar(contador.atualizar(det, frame.instante_s))
 
             if escritor is not None:

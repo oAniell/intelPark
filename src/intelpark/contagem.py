@@ -108,7 +108,7 @@ class ContadorOrigemDestino:
         portao: tuple[tuple[int, int], ...],
         ocupacao: Ocupacao,
         frames_expiracao: int = 30,
-        deslocamento_minimo_px: float = 150.0,
+        deslocamento_minimo_px: float = 50.0,
         observacoes_minimas: int = 3,
     ) -> None:
         if len(portao) < 3:

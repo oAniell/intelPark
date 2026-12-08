@@ -9,7 +9,7 @@
 [app]
 # Qual estacionamento está a ser processado nesta execução.
 # Deve corresponder a uma chave em [estacionamentos.*] abaixo.
-estacionamento_ativo = "bloco_h"
+estacionamento_ativo = "bloco_c"
 
 
 # ---------------------------------------------------------------------------
@@ -63,10 +63,13 @@ sentido = "normal"
 
 [estacionamentos.bloco_ab]
 nome = "Estacionamento A/B"
-capacidade_total = 60  # PROVISÓRIO
+capacidade_total = 60
 ocupacao_inicial = 0
-# PENDENTE: confirmar qual câmara (ch87 ou ch88) vê a entrada.
-video = ""
+video = "corte_ch87.mp4"
+metodo = "origem_destino"
+
+[estacionamentos.bloco_ab.portao]
+poligono = [[1850, 620], [1180, 500], [1280, 870], [1780, 900]]
 
 [estacionamentos.bloco_ab.linha]
 inicio = [0, 0]
@@ -76,9 +79,17 @@ sentido = "normal"
 [estacionamentos.bloco_c]
 nome = "Estacionamento C"
 capacidade_total = 60  # PROVISÓRIO
-ocupacao_inicial = 0
-# PENDENTE: confirmar qual câmara (ch92 ou ch93) vê a entrada.
-video = ""
+# PROVISÓRIO: valor de trabalho; contar os carros no pátio às ~18h no local.
+ocupacao_inicial = 30
+# Câmara "Estac. C Esc." (ch92): vê a entrada no canto superior direito da
+# imagem, no fim do corredor do fundo. Confirmar com os frames de teste.
+video = "corte_ch92.mp4"
+# Como no bloco H, o portão fica longe da câmara (veículos pequenos, faróis),
+# por isso usa-se origem/destino em vez de linha.
+metodo = "origem_destino"
+
+# Zona do portão: PENDENTE. Gerar com scripts/calibrar_portao.py e colar aqui
+# a secção [estacionamentos.bloco_c.portao] que o script imprime.
 
 [estacionamentos.bloco_c.linha]
 inicio = [0, 0]
