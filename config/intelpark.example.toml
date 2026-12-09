@@ -45,7 +45,10 @@ metodo = "origem_destino"
 # Os carros estacionados na fileira do fundo têm de ficar FORA da zona, senão
 # a saída deles nasce e termina dentro dela e não é contada.
 [estacionamentos.bloco_h.portao]
-poligono = [[870, 0], [1060, 0], [1190, 230], [830, 230]]
+# Faixa estreita só no corredor de entrada (antes abria-se até x=1190 e
+# encostava nas vagas dos lados). Vai até y=215 porque à entrada os faróis
+# ofuscam a câmara e o carro só é detetado já uns metros para dentro.
+poligono = [[880, 0], [1095, 0], [1095, 215], [870, 215]]
 
 # Linha virtual de contagem, em coordenadas de pixel do frame (x, y).
 # Calibrar com scripts/calibrar_linha.py sobre um frame real.
@@ -64,7 +67,9 @@ sentido = "normal"
 [estacionamentos.bloco_ab]
 nome = "Estacionamento A/B"
 capacidade_total = 60
-ocupacao_inicial = 0
+# PROVISÓRIO: às 18h a placa da entrada está em "LOTADO" e o pátio aparece
+# cheio no 1º frame; contar no local. Com 0 a primeira saída saturava.
+ocupacao_inicial = 55
 video = "corte_ch87.mp4"
 metodo = "origem_destino"
 

@@ -13,6 +13,7 @@ ao momento em que o carro passa; o instante registado é o real.
 Uso:
     .\\.venv\\Scripts\\python.exe scripts\\assistir.py
     .\\.venv\\Scripts\\python.exe scripts\\assistir.py --inicio 20:00 --duracao 120
+    .\\.venv\\Scripts\\python.exe scripts\\assistir.py --bloco bloco_ab --inicio 9:20
 
 Teclas: espaço = pausa/continua, q ou Esc = sair.
 """
@@ -69,6 +70,9 @@ def _painel(img, linhas: list[tuple[str, tuple[int, int, int]]]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     analisador = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    analisador.add_argument(
+        "--bloco", help="Chave do estacionamento (ex.: bloco_ab); por omissão, estacionamento_ativo."
+    )
     analisador.add_argument("--video", help="Sobrepõe o vídeo do estacionamento ativo.")
     analisador.add_argument("--inicio", default="0", help="Início (ss, mm:ss ou hh:mm:ss).")
     analisador.add_argument("--duracao", type=float, default=0, help="Duração (s); 0 = até ao fim.")
@@ -79,10 +83,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         config = carregar_config()
-        est = config.ativo
+        if args.bloco and args.bloco not in config.estacionamentos:
+            opcoes = ", ".join(config.estacionamentos)
+            raise ErroDeConfiguracao(f"bloco '{args.bloco}' não existe (opções: {opcoes})")
+        est = config.estacionamentos[args.bloco] if args.bloco else config.ativo
         if args.metodo:
             est = replace(est, metodo=args.metodo)
-        video = Path(args.video) if args.video else config.caminho_video()
+        video = Path(args.video) if args.video else config.caminho_video(est)
         if not video.is_absolute() and not video.is_file():
             video = config.dir_video / video.name
         ocupacao = Ocupacao(capacidade=est.exigir_capacidade(), ocupacao_inicial=est.ocupacao_inicial)

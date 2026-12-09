@@ -80,12 +80,12 @@ def veredito(t: Trilho, contador: ContadorOrigemDestino) -> str:
             return "descartado: já estava no 1º frame (pré-existente)"
         dist = contador.distancia_ao_portao(*t.xy1)
         if dist < minimo:
-            return f"descartado: terminou a {dist:.0f}px do portão (mínimo {minimo:.0f}px)"
+            return f"descartado: terminou a {dist:.0f}px do portão (mínimo {minimo:.0f}px; conta na mesma se parou ≥2 s fora dele)"
         return "ENTRADA"
     if not nasceu and terminou:
         dist = contador.distancia_ao_portao(*t.xy0)
         if dist < minimo:
-            return f"descartado: nasceu a {dist:.0f}px do portão (mínimo {minimo:.0f}px)"
+            return f"descartado: nasceu a {dist:.0f}px do portão (mínimo {minimo:.0f}px; conta na mesma se parou ≥2 s fora dele)"
         return "SAÍDA"
     return (
         f"sem evento: nasceu {'dentro' if nasceu else 'fora'} do portão e "

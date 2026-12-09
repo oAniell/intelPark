@@ -68,6 +68,21 @@ class TestOrigemDestino(unittest.TestCase):
         self.assertEqual(entrou_de_lado + saiu_de_lado, [])
         self.assertEqual(self.ocupacao.ocupadas, 5)
 
+    def test_estaciona_logo_ao_lado_do_portao_e_entrada(self) -> None:
+        # Mesmo sítio onde somem os da rua de trás, mas o carro PARA (vaga
+        # colada ao portão): a distância mínima não se aplica.
+        eventos = self._percorrer(1, [(180, 50), (120, 50), (60, 50), (61, 51), (60, 50), (60, 51)])
+        self.assertEqual([e.tipo for e in eventos], [TipoEvento.ENTRADA])
+
+    def test_sai_de_vaga_ao_lado_do_portao_e_saida(self) -> None:
+        eventos = self._percorrer(1, [(40, 50), (41, 50), (40, 51), (40, 50), (150, 50), (250, 50)])
+        self.assertEqual([e.tipo for e in eventos], [TipoEvento.SAIDA])
+
+    def test_paragem_dentro_do_portao_nao_dispensa_distancia(self) -> None:
+        # Parado à espera no portão e depois passa rente: continua a não contar.
+        eventos = self._percorrer(1, [(180, 50), (180, 50), (181, 50), (180, 51), (120, 50), (60, 50)])
+        self.assertEqual(eventos, [])
+
     def test_distancia_minima_ao_portao_configuravel(self) -> None:
         # O mesmo trajeto lateral conta se o filtro estiver desligado (0 px).
         self.c.distancia_minima_portao_px = 0
