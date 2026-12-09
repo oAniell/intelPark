@@ -22,3 +22,17 @@ painel/.next/
 # IDE
 .vscode/
 .idea/
+
+# Arquivos grandes: ficam só local (vídeos, pesos do modelo, banco).
+videos/*
+!videos/.gitkeep
+*.mp4
+*.avi
+*.mkv
+*.mov
+*.dav
+*.pt
+*.onnx
+*.db
+*.sqlite
+*.sqlite3
