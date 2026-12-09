@@ -9,6 +9,8 @@ veículos com ByteTrack e conta entradas/saídas pelo método configurado em
   * ``<video>_<inicio>s[_<metodo>]_contagem.mp4`` — vídeo anotado para conferência;
   * ``<video>_<inicio>s[_<metodo>]_eventos.csv`` — um evento por entrada/saída.
 
+Além disso, persiste os eventos em ``data/intelpark.db`` (SQLite) em tempo real.
+
 Uso:
     .\\.venv\\Scripts\\python.exe scripts\\contar.py --inicio 600 --duracao 120
     .\\.venv\\Scripts\\python.exe scripts\\contar.py --metodo linha --linha 400 700 1500 700
@@ -41,6 +43,7 @@ from intelpark.config import (
 from intelpark.contagem import ContadorLinha, ContadorOrigemDestino, criar_contador
 from intelpark.deteccao import DetectorVeiculos, info_video, ler_frames
 from intelpark.ocupacao import Evento, Ocupacao, TipoEvento
+from intelpark.armazenamento import Repositorio
 
 for _fluxo in (sys.stdout, sys.stderr):
     if hasattr(_fluxo, "reconfigure"):
@@ -166,6 +169,22 @@ def main(argv: list[str] | None = None) -> int:
         f"inferência {cfg_det.resolucao_inferencia}px"
     )
 
+    # ---- Inicializar SQLite ----
+    dir_dados = RAIZ_PROJETO / "data"
+    caminho_db = dir_dados / "intelpark.db"
+    repo = Repositorio(caminho_db)
+    estacionamento_nome = args.estacionamento or config.estacionamento_ativo
+    execucao_id = repo.criar_execucao(
+        estacionamento=estacionamento_nome,
+        video=video.name,
+        metodo=est.metodo,
+        inicio_s=args.inicio,
+        duracao_s=args.duracao or None,
+        capacidade=capacidade,
+        ocupacao_inicial=ocupacao_inicial,
+    )
+    print(f"  [db] execução #{execucao_id} registrada em {caminho_db.relative_to(RAIZ_PROJETO)}")
+
     dir_saida = RAIZ_PROJETO / "output" / "contagem"
     dir_saida.mkdir(parents=True, exist_ok=True)
     sufixo = "" if est.metodo == "linha" else f"_{est.metodo}"
@@ -202,10 +221,21 @@ def main(argv: list[str] | None = None) -> int:
 
     def registar(eventos: list[Evento]) -> None:
         for ev in eventos:
+            # CSV (mantém para conferência visual)
             csv_eventos.writerow([
                 f"{ev.instante_s:.1f}", _hms(ev.instante_s), ev.tipo.value,
                 ev.tracker_id, ev.ocupadas, ev.livres, int(ev.saturado),
             ])
+            # SQLite (persistência real em tempo real)
+            repo.gravar_evento(
+                execucao_id=execucao_id,
+                instante_s=ev.instante_s,
+                tipo=ev.tipo.value,
+                tracker_id=ev.tracker_id,
+                ocupadas=ev.ocupadas,
+                livres=ev.livres,
+                saturado=ev.saturado,
+            )
             marca = " (SATURADO)" if ev.saturado else ""
             seta = "->" if ev.tipo is TipoEvento.ENTRADA else "<-"
             print(
@@ -269,6 +299,18 @@ def main(argv: list[str] | None = None) -> int:
         arquivo_csv.close()
         if escritor is not None:
             escritor.release()
+
+    # ---- Finalizar execução no banco ----
+    decorrido_final = time.perf_counter() - inicio
+    repo.fechar_execucao(
+        execucao_id=execucao_id,
+        total_entradas=ocupacao.entradas,
+        total_saidas=ocupacao.saidas,
+        ocupacao_final=ocupacao.ocupadas,
+        duracao_real_s=decorrido_final,
+    )
+    repo.fechar()
+    print(f"  [db] execução #{execucao_id} finalizada")
 
     decorrido = time.perf_counter() - inicio
     seg_video = n_frames * cfg_det.amostragem_frames / info.fps
