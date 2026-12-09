@@ -1,0 +1,98 @@
+# IntelPark — configuração do sistema
+#
+# Copie este ficheiro para "config/intelpark.toml" e ajuste os valores.
+# O ficheiro real NÃO é versionado (ver .gitignore), para que cada pessoa
+# possa ter os seus caminhos e calibrações locais.
+#
+#   Copy-Item config\intelpark.example.toml config\intelpark.toml
+
+[app]
+# Qual estacionamento está a ser processado nesta execução.
+# Deve corresponder a uma chave em [estacionamentos.*] abaixo.
+# Para rodar todos simultaneamente, use "todos" (requer orquestrador).
+estacionamento_ativo = "bloco_ab"
+
+
+# ---------------------------------------------------------------------------
+# Estacionamentos
+#
+# O SENAI tem 3 estacionamentos, cada um com 2-3 câmaras (ver README). A
+# contagem usa só a câmara que vê a entrada/saída de cada um.
+# ---------------------------------------------------------------------------
+
+[estacionamentos.bloco_h]
+nome = "Estacionamento H"
+capacidade_total = 60
+ocupacao_inicial = 40
+video = "corte_ch96.mp4"
+metodo = "origem_destino"
+
+[estacionamentos.bloco_h.portao]
+poligono = [[870, 0], [1060, 0], [1190, 230], [830, 230]]
+
+[estacionamentos.bloco_h.linha]
+inicio = [1150, 100]
+fim = [860, 100]
+sentido = "normal"
+
+[estacionamentos.bloco_ab]
+nome = "Estacionamento A/B"
+capacidade_total = 60
+ocupacao_inicial = 0
+video = "corte_ch87.mp4"
+metodo = "origem_destino"
+
+[estacionamentos.bloco_ab.portao]
+poligono = [[1850, 620], [1180, 500], [1280, 870], [1780, 900]]
+
+[estacionamentos.bloco_ab.linha]
+inicio = [0, 0]
+fim = [0, 0]
+sentido = "normal"
+
+[estacionamentos.bloco_c]
+nome = "Estacionamento C"
+capacidade_total = 60
+ocupacao_inicial = 30
+video = "corte_ch92.mp4"
+metodo = "origem_destino"
+
+[estacionamentos.bloco_c.portao]
+poligono = [[1400, 60], [1800, 60], [1800, 200], [1400, 200]]
+
+[estacionamentos.bloco_c.linha]
+inicio = [0, 0]
+fim = [0, 0]
+sentido = "normal"
+
+
+# ---------------------------------------------------------------------------
+# Deteção e rastreamento
+# ---------------------------------------------------------------------------
+
+[deteccao]
+modelo = "yolov8n.pt"
+device = "cpu"
+confianca_minima = 0.30
+resolucao_inferencia = 640
+classes = [2]
+amostragem_frames = 3
+
+[rastreamento]
+limiar_ativacao = 0.25
+limiar_perda_track = 30
+limiar_correspondencia = 0.8
+
+
+# ---------------------------------------------------------------------------
+# Caminhos
+# ---------------------------------------------------------------------------
+
+[video]
+diretorio = "videos"
+
+[dados]
+sqlite = "data/intelpark.db"
+
+[saida]
+diretorio = "output"

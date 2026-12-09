@@ -3,6 +3,7 @@
 Schema:
   - execucoes: uma linha por execução do contar.py (metadados + totais)
   - eventos:   um registro por entrada/saída detectada (dados em tempo real)
+  - estado:    a ocupação ATUAL de cada estacionamento (lida pela API em tempo real)
 """
 from __future__ import annotations
 
@@ -43,14 +44,27 @@ CREATE TABLE IF NOT EXISTS eventos (
     FOREIGN KEY (execucao_id) REFERENCES execucoes(id)
 );
 
+CREATE TABLE IF NOT EXISTS estado (
+    estacionamento  TEXT    PRIMARY KEY,
+    nome            TEXT    NOT NULL,
+    ocupadas        INTEGER NOT NULL,
+    livres          INTEGER NOT NULL,
+    capacidade      INTEGER NOT NULL,
+    atualizado_em   TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_eventos_execucao ON eventos(execucao_id);
 CREATE INDEX IF NOT EXISTS idx_eventos_tipo ON eventos(tipo);
 """
 
 
+def _agora() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 @dataclass
 class Repositorio:
-    """Fachada simples para gravar eventos no SQLite."""
+    """Fachada simples para gravar eventos e estado no SQLite."""
 
     caminho: Path
 
@@ -63,35 +77,24 @@ class Repositorio:
     # ---- execuções ----
 
     def criar_execucao(
-        self,
-        estacionamento: str,
-        video: str,
-        metodo: str,
-        inicio_s: float,
-        duracao_s: Optional[float],
-        capacidade: int,
-        ocupacao_inicial: int,
+        self, estacionamento: str, video: str, metodo: str,
+        inicio_s: float, duracao_s: Optional[float],
+        capacidade: int, ocupacao_inicial: int,
     ) -> int:
         cur = self._conn.execute(
             """INSERT INTO execucoes
                (estacionamento, video, metodo, inicio_s, duracao_s,
                 capacidade, ocupacao_inicial, criado_em)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                estacionamento, video, metodo, inicio_s, duracao_s,
-                capacidade, ocupacao_inicial, _agora(),
-            ),
+            (estacionamento, video, metodo, inicio_s, duracao_s,
+             capacidade, ocupacao_inicial, _agora()),
         )
         self._conn.commit()
         return cur.lastrowid  # type: ignore[return-value]
 
     def fechar_execucao(
-        self,
-        execucao_id: int,
-        total_entradas: int,
-        total_saidas: int,
-        ocupacao_final: int,
-        duracao_real_s: float,
+        self, execucao_id: int, total_entradas: int, total_saidas: int,
+        ocupacao_final: int, duracao_real_s: float,
     ) -> None:
         self._conn.execute(
             """UPDATE execucoes
@@ -105,14 +108,8 @@ class Repositorio:
     # ---- eventos ----
 
     def gravar_evento(
-        self,
-        execucao_id: int,
-        instante_s: float,
-        tipo: str,
-        tracker_id: int,
-        ocupadas: int,
-        livres: int,
-        saturado: bool,
+        self, execucao_id: int, instante_s: float, tipo: str,
+        tracker_id: int, ocupadas: int, livres: int, saturado: bool,
     ) -> None:
         self._conn.execute(
             """INSERT INTO eventos
@@ -122,27 +119,51 @@ class Repositorio:
         )
         self._conn.commit()
 
-    # ---- leitura (para a API) ----
+    # ---- ESTADO ATUAL (lido pela API em tempo real) ----
 
-    def ultima_ocupacao(self, estacionamento: str) -> Optional[dict]:
-        """Retorna a última ocupação conhecida de um estacionamento."""
+    def inicializar_estado(
+        self, estacionamento: str, nome: str, ocupadas: int, capacidade: int
+    ) -> None:
+        """Cria ou redefine o estado atual de um bloco."""
+        self._conn.execute(
+            """INSERT INTO estado (estacionamento, nome, ocupadas, livres, capacidade, atualizado_em)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(estacionamento) DO UPDATE SET
+                 nome = excluded.nome,
+                 ocupadas = excluded.ocupadas,
+                 livres = excluded.livres,
+                 capacidade = excluded.capacidade,
+                 atualizado_em = excluded.atualizado_em""",
+            (estacionamento, nome, ocupadas, capacidade - ocupadas, capacidade, _agora()),
+        )
+        self._conn.commit()
+
+    def atualizar_estado(
+        self, estacionamento: str, nome: str, ocupadas: int, capacidade: int
+    ) -> None:
+        """Atualiza a ocupação corrente de um bloco (chamado a cada evento)."""
+        self._conn.execute(
+            """INSERT INTO estado (estacionamento, nome, ocupadas, livres, capacidade, atualizado_em)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(estacionamento) DO UPDATE SET
+                 nome = excluded.nome,
+                 ocupadas = excluded.ocupadas,
+                 livres = excluded.livres,
+                 capacidade = excluded.capacidade,
+                 atualizado_em = excluded.atualizado_em""",
+            (estacionamento, nome, ocupadas, capacidade - ocupadas, capacidade, _agora()),
+        )
+        self._conn.commit()
+
+    def ler_estado(self, estacionamento: str) -> Optional[dict]:
+        """Retorna o estado atual de um bloco (ou None se nunca processado)."""
         cur = self._conn.execute(
-            """SELECT ocupacao_final AS ocupadas,
-                      capacidade - ocupacao_final AS livres,
-                      capacidade
-               FROM execucoes
-               WHERE estacionamento = ?
-               ORDER BY criado_em DESC LIMIT 1""",
+            """SELECT nome, ocupadas, livres, capacidade, atualizado_em
+               FROM estado WHERE estacionamento = ?""",
             (estacionamento,),
         )
         row = cur.fetchone()
-        if row is None:
-            return None
-        return dict(row)
+        return dict(row) if row else None
 
     def fechar(self) -> None:
         self._conn.close()
-
-
-def _agora() -> str:
-    return datetime.now(timezone.utc).isoformat()

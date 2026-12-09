@@ -61,6 +61,20 @@ class Ocupacao:
     def taxa(self) -> float:
         return self._ocupadas / self.capacidade
 
+    def ajustar_inicial(self, novo_valor: int) -> None:
+        """Ajusta a ocupação inicial (usado na detecção de carros estacionados).
+
+        O valor é limitado ao intervalo [0, capacidade]. Reseta entradas/saidas
+        e eventos, pois a contagem começa a partir deste novo estado.
+        """
+        if not 0 <= novo_valor <= self.capacidade:
+            novo_valor = max(0, min(self.capacidade, novo_valor))
+        self._ocupadas = novo_valor
+        self.ocupacao_inicial = novo_valor
+        self.entradas = 0
+        self.saidas = 0
+        self.eventos.clear()
+
     def registar(
         self, tipo: TipoEvento, instante_s: float, tracker_id: int | None = None
     ) -> Evento:

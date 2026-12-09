@@ -1,35 +1,25 @@
 """API REST do IntelPark — expõe a ocupação dos estacionamentos.
 
-Lê do SQLite (data/intelpark.db), que é a fonte de verdade do sistema.
-O painel web (Vercel) consome estas rotas.
-
-Uso:
-    $env:PYTHONPATH="src"; .\\.venv\\Scripts\\python.exe scripts/api.py
-
-Ou, alternativamente:
-    $env:PYTHONPATH="src;."; .\\.venv\\Scripts\\python.exe -m uvicorn scripts.api:app --reload --port 8000
+Lê do SQLite (tabela estado), que é a fonte de verdade em tempo real.
 """
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-# Adiciona tanto o 'src' quanto o diretório raiz ao path.
-# Isso garante que 'intelpark' e 'scripts.api' sejam importáveis,
-# independentemente de como o uvicorn for invocado.
 _RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_RAIZ / "src"))
 sys.path.insert(0, str(_RAIZ))
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 
 from intelpark.config import RAIZ_PROJETO, carregar_config
 from intelpark.armazenamento import Repositorio
 
 app = FastAPI(title="IntelPark API", version="1.0.0")
 
-# CORS: libera o painel Vercel (e qualquer origem em dev) a consumir a API.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -39,13 +29,11 @@ app.add_middleware(
 
 
 def _repo() -> Repositorio:
-    """Abre uma conexão com o SQLite do projeto."""
     return Repositorio(RAIZ_PROJETO / "data" / "intelpark.db")
 
 
 def _status_bloco(repo: Repositorio, chave: str, est) -> dict:
-    """Monta o dicionário de status de um bloco a partir do banco."""
-    dados = repo.ultima_ocupacao(chave)
+    dados = repo.ler_estado(chave)
     if dados is None:
         return {
             "chave": chave,
@@ -68,7 +56,7 @@ def _status_bloco(repo: Repositorio, chave: str, est) -> dict:
         status = "livre"
     return {
         "chave": chave,
-        "nome": est.nome,
+        "nome": dados.get("nome", est.nome),
         "ocupadas": ocupadas,
         "livres": livres,
         "capacidade": capacidade,
@@ -77,26 +65,18 @@ def _status_bloco(repo: Repositorio, chave: str, est) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# Rotas
-# ---------------------------------------------------------------------------
-
 @app.get("/saude")
 def saude():
-    """Health check simples — útil para monitoramento e deploy."""
     return {"status": "ok", "projeto": "IntelPark"}
 
 
 @app.get("/ocupacao")
 def ocupacao():
-    """Status consolidado de todos os estacionamentos configurados."""
     config = carregar_config()
     repo = _repo()
     try:
-        blocos = [
-            _status_bloco(repo, chave, est)
-            for chave, est in config.estacionamentos.items()
-        ]
+        blocos = [_status_bloco(repo, chave, est)
+                  for chave, est in config.estacionamentos.items()]
     finally:
         repo.fechar()
 
@@ -112,7 +92,6 @@ def ocupacao():
 
 @app.get("/ocupacao/{chave}")
 def ocupacao_bloco(chave: str):
-    """Status de um estacionamento específico (ex.: /ocupacao/bloco_c)."""
     config = carregar_config()
     if chave not in config.estacionamentos:
         raise HTTPException(status_code=404, detail=f"'{chave}' não existe.")
@@ -125,7 +104,6 @@ def ocupacao_bloco(chave: str):
 
 @app.get("/eventos/{chave}")
 def eventos(chave: str, limite: int = 20):
-    """Últimos eventos (entradas/saídas) de um bloco — para histórico do painel."""
     config = carregar_config()
     if chave not in config.estacionamentos:
         raise HTTPException(status_code=404, detail=f"'{chave}' não existe.")
@@ -144,12 +122,18 @@ def eventos(chave: str, limite: int = 20):
         repo.fechar()
 
 
-# ---------------------------------------------------------------------------
-# Entrada direta (python scripts/api.py)
-# ---------------------------------------------------------------------------
+@app.get("/camera/{chave}")
+def camera(chave: str):
+    caminho = RAIZ_PROJETO / "output" / "frames" / f"{chave}.jpg"
+    if not caminho.exists():
+        raise HTTPException(status_code=404, detail="Frame indisponível.")
+    return Response(
+        content=caminho.read_bytes(),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
 
 if __name__ == "__main__":
     import uvicorn
-    # Passa o objeto 'app' direto (não a string "scripts.api:app"),
-    # evitando o ModuleNotFoundError quando o cwd não está no PYTHONPATH.
     uvicorn.run(app, host="0.0.0.0", port=8000)

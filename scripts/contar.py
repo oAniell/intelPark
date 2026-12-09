@@ -9,21 +9,29 @@ veículos com ByteTrack e conta entradas/saídas pelo método configurado em
   * ``<video>_<inicio>s[_<metodo>]_contagem.mp4`` — vídeo anotado para conferência;
   * ``<video>_<inicio>s[_<metodo>]_eventos.csv`` — um evento por entrada/saída.
 
-Além disso, persiste os eventos em ``data/intelpark.db`` (SQLite) em tempo real.
+Persiste os eventos em ``data/intelpark.db`` (SQLite) em tempo real.
+Atualiza a tabela ``estado`` a cada evento — é daí que a API lê para o painel.
+
+Com ``--salvar-frames``, salva o frame anotado em ``output/frames/<bloco>.jpg``
+para o painel web. O frame do painel é "limpo": mostra apenas as caixas de
+detecção e o overlay de vagas, SEM as linhas de calibração.
+
+Com ``--detectar-estacionados``, conta os carros visíveis no primeiro frame
+e ajusta a ocupação inicial automaticamente.
 
 Uso:
     .\\.venv\\Scripts\\python.exe scripts\\contar.py --inicio 600 --duracao 120
     .\\.venv\\Scripts\\python.exe scripts\\contar.py --metodo linha --linha 400 700 1500 700
-    .\\.venv\\Scripts\\python.exe scripts\\contar.py --duracao 0 --sem-video    # vídeo inteiro
-    .\\.venv\\Scripts\\python.exe scripts\\contar.py --recorte 1000 0 1920 480  # detectar só numa região
-    .\\.venv\\Scripts\\python.exe scripts\\contar.py --estacionamento bloco_h   # sobrescreve o ativo
+    .\\.venv\\Scripts\\python.exe scripts\\contar.py --duracao 0 --sem-video
+    .\\.venv\\Scripts\\python.exe scripts\\contar.py --recorte 1000 0 1920 480
+    .\\.venv\\Scripts\\python.exe scripts\\contar.py --estacionamento bloco_h
+    .\\.venv\\Scripts\\python.exe scripts\\contar.py --estacionamento bloco_c --sem-video --salvar-frames --detectar-estacionados
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
-import json
 import sys
 import time
 from dataclasses import replace
@@ -64,6 +72,56 @@ def _aplicar_recorte(det, x1: int, y1: int) -> None:
     det.xyxy = det.xyxy + offset
 
 
+def _desenhar_frame(
+    img: np.ndarray,
+    contador,
+    det,
+    ocupacao: Ocupacao,
+    capacidade: int,
+    instante_s: float,
+    linha,
+    anotadores: dict,
+    mostrar_linhas: bool = True,
+) -> np.ndarray:
+    """Desenha o frame.
+
+    ``mostrar_linhas=True``  -> vídeo de conferência: inclui polígono do portão,
+                                  linha virtual e trajetórias (rastos).
+    ``mostrar_linhas=False`` -> frame do painel: apenas caixas de detecção,
+                                  rótulos e overlay de vagas (câmera "limpa").
+    """
+    # ---- linhas de verificação (só no modo completo) ----
+    if mostrar_linhas:
+        if isinstance(contador, ContadorOrigemDestino):
+            cv2.polylines(img, [contador.portao.reshape(-1, 1, 2)], True, (0, 255, 255), 2)
+            cv2.putText(img, "portao", tuple(int(v) for v in contador.portao[0]),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+        if isinstance(contador, ContadorLinha) and anotadores.get("linha") is not None:
+            img = anotadores["linha"].annotate(img, contador.zona)
+        # trajetórias (rastos coloridos) — só no modo completo
+        if anotadores.get("trajeto") is not None:
+            img = anotadores["trajeto"].annotate(img, det)
+
+    # ---- caixas de detecção + rótulos (sempre) ----
+    if len(det):
+        if anotadores.get("caixa") is not None:
+            img = anotadores["caixa"].annotate(img, det)
+        if anotadores.get("rotulo") is not None:
+            img = anotadores["rotulo"].annotate(
+                img, det, labels=[f"#{t}" for t in det.tracker_id]
+            )
+
+    # ---- overlay de vagas (sempre) ----
+    cv2.rectangle(img, (0, 0), (1000, 60), (0, 0, 0), -1)
+    cv2.putText(
+        img,
+        f"{_hms(instante_s)}  ocupadas {ocupacao.ocupadas}/{capacidade}"
+        f"  livres {ocupacao.livres}  (E {ocupacao.entradas} / S {ocupacao.saidas})",
+        (12, 42), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (255, 255, 255), 2,
+    )
+    return img
+
+
 def main(argv: list[str] | None = None) -> int:
     analisador = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     analisador.add_argument("--video", help="Sobrepõe o vídeo do estacionamento ativo.")
@@ -94,15 +152,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     analisador.add_argument("--sem-video", action="store_true", help="Não gravar vídeo anotado.")
     analisador.add_argument(
-        "--resumo-json", type=Path,
-        help="Grava o resumo final (entradas, saídas, ocupação) neste ficheiro JSON.",
+        "--salvar-frames", action="store_true",
+        help="Salvar frames anotados (limpos) em output/frames/ para o painel web.",
+    )
+    analisador.add_argument(
+        "--detectar-estacionados", action="store_true",
+        help="Detectar carros já estacionados no início e ajustar a ocupação.",
     )
     args = analisador.parse_args(argv)
 
     try:
         config = carregar_config()
 
-        # Sobrescrever o estacionamento ativo se --estacionamento foi fornecido
         if args.estacionamento:
             if args.estacionamento not in config.estacionamentos:
                 disponiveis = ", ".join(sorted(config.estacionamentos))
@@ -114,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
             config = replace(config, estacionamento_ativo=args.estacionamento)
 
         est = config.ativo
+        chave_est = args.estacionamento or config.estacionamento_ativo
         if args.metodo:
             est = replace(est, metodo=args.metodo)
         linha = est.linha
@@ -148,8 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     info = info_video(video)
     duracao = args.duracao or None
 
-    # Configuração do recorte
-    recorte = args.recorte  # (x1, y1, x2, y2) ou None
+    recorte = args.recorte
     if recorte:
         rx1, ry1, rx2, ry2 = recorte
         print(f"Recorte ativo: x={rx1}-{rx2}, y={ry1}-{ry2} ({rx2-rx1}x{ry2-ry1}px)")
@@ -173,9 +234,8 @@ def main(argv: list[str] | None = None) -> int:
     dir_dados = RAIZ_PROJETO / "data"
     caminho_db = dir_dados / "intelpark.db"
     repo = Repositorio(caminho_db)
-    estacionamento_nome = args.estacionamento or config.estacionamento_ativo
     execucao_id = repo.criar_execucao(
-        estacionamento=estacionamento_nome,
+        estacionamento=chave_est,
         video=video.name,
         metodo=est.metodo,
         inicio_s=args.inicio,
@@ -184,6 +244,10 @@ def main(argv: list[str] | None = None) -> int:
         ocupacao_inicial=ocupacao_inicial,
     )
     print(f"  [db] execução #{execucao_id} registrada em {caminho_db.relative_to(RAIZ_PROJETO)}")
+
+    # ---- Inicializar estado atual (lido pela API em tempo real) ----
+    repo.inicializar_estado(chave_est, est.nome, ocupacao_inicial, capacidade)
+    print(f"  [estado] {chave_est} inicializado com {ocupacao_inicial}/{capacidade}")
 
     dir_saida = RAIZ_PROJETO / "output" / "contagem"
     dir_saida.mkdir(parents=True, exist_ok=True)
@@ -198,19 +262,25 @@ def main(argv: list[str] | None = None) -> int:
             info.fps / cfg_det.amostragem_frames,
             (info.largura, info.altura),
         )
-        anot_caixa = sv.BoxAnnotator(thickness=2, color_lookup=sv.ColorLookup.TRACK)
-        anot_rotulo = sv.LabelAnnotator(
-            text_scale=0.6, text_thickness=1, color_lookup=sv.ColorLookup.TRACK
-        )
-        anot_trajeto = sv.TraceAnnotator(
-            position=sv.Position.BOTTOM_CENTER, trace_length=40, thickness=2,
-            color_lookup=sv.ColorLookup.TRACK,
-        )
-        anot_linha = sv.LineZoneAnnotator(
-            thickness=3, text_scale=1.0, text_thickness=2,
-            custom_in_text="entrada" if not linha.invertida else "saida",
-            custom_out_text="saida" if not linha.invertida else "entrada",
-        )
+
+    # Anotadores: criados sempre que for gravar vídeo OU salvar frames
+    anotadores: dict = {}
+    if not args.sem_video or args.salvar_frames:
+        anotadores = {
+            "caixa": sv.BoxAnnotator(thickness=2, color_lookup=sv.ColorLookup.TRACK),
+            "rotulo": sv.LabelAnnotator(
+                text_scale=0.6, text_thickness=1, color_lookup=sv.ColorLookup.TRACK
+            ),
+            "trajeto": sv.TraceAnnotator(
+                position=sv.Position.BOTTOM_CENTER, trace_length=40, thickness=2,
+                color_lookup=sv.ColorLookup.TRACK,
+            ),
+            "linha": sv.LineZoneAnnotator(
+                thickness=3, text_scale=1.0, text_thickness=2,
+                custom_in_text="entrada" if not linha.invertida else "saida",
+                custom_out_text="saida" if not linha.invertida else "entrada",
+            ),
+        }
 
     caminho_csv = Path(str(prefixo) + "_eventos.csv")
     arquivo_csv = caminho_csv.open("w", newline="", encoding="utf-8")
@@ -221,12 +291,10 @@ def main(argv: list[str] | None = None) -> int:
 
     def registar(eventos: list[Evento]) -> None:
         for ev in eventos:
-            # CSV (mantém para conferência visual)
             csv_eventos.writerow([
                 f"{ev.instante_s:.1f}", _hms(ev.instante_s), ev.tipo.value,
                 ev.tracker_id, ev.ocupadas, ev.livres, int(ev.saturado),
             ])
-            # SQLite (persistência real em tempo real)
             repo.gravar_evento(
                 execucao_id=execucao_id,
                 instante_s=ev.instante_s,
@@ -236,12 +304,18 @@ def main(argv: list[str] | None = None) -> int:
                 livres=ev.livres,
                 saturado=ev.saturado,
             )
+            # Atualiza o estado em tempo real (API lê daqui)
+            repo.atualizar_estado(chave_est, est.nome, ev.ocupadas, capacidade)
             marca = " (SATURADO)" if ev.saturado else ""
             seta = "->" if ev.tipo is TipoEvento.ENTRADA else "<-"
             print(
                 f"  {_hms(ev.instante_s)}  {seta} {ev.tipo.value:<7} id={ev.tracker_id:<5} "
                 f"ocupadas={ev.ocupadas:>3}  livres={ev.livres:>3}{marca}"
             )
+
+    dir_frames = RAIZ_PROJETO / "output" / "frames"
+    if args.salvar_frames:
+        dir_frames.mkdir(parents=True, exist_ok=True)
 
     n_frames = 0
     ultimo_instante = args.inicio
@@ -250,44 +324,64 @@ def main(argv: list[str] | None = None) -> int:
         for frame in ler_frames(video, cfg_det.amostragem_frames, args.inicio, duracao):
             ultimo_instante = frame.instante_s
 
-            # Recortar o frame antes da detecção (se --recorte foi fornecido)
+            # 1. Recortar o frame
             if recorte:
                 frame_recortado = frame.imagem[ry1:ry2, rx1:rx2]
             else:
                 frame_recortado = frame.imagem
 
-            # Detectar e rastrear no frame recortado
+            # 2. Detectar e rastrear
             det = detector.rastrear(frame_recortado)
 
-            # Ajustar as coordenadas das caixas de volta para o frame original
+            # 3. Ajustar coordenadas de volta para o frame original
             if recorte and len(det) > 0:
                 _aplicar_recorte(det, rx1, ry1)
 
-            # Atualizar o contador (trabalha com coordenadas do frame original)
+            # 4. Detecção inicial de estacionados (apenas 1º frame)
+            if args.detectar_estacionados and n_frames == 0:
+                carros_iniciais = len(det)
+                print(f"  🚗 Detectados {carros_iniciais} carros estacionados no início")
+                ocupacao.ajustar_inicial(carros_iniciais)
+                # Atualiza o banco com a nova ocupação inicial
+                repo.fechar_execucao(
+                    execucao_id=execucao_id,
+                    total_entradas=0,
+                    total_saidas=0,
+                    ocupacao_final=carros_iniciais,
+                    duracao_real_s=0.0,
+                )
+                # Reabre nova execução com a ocupação correta
+                execucao_id = repo.criar_execucao(
+                    estacionamento=chave_est,
+                    video=video.name,
+                    metodo=est.metodo,
+                    inicio_s=args.inicio,
+                    duracao_s=args.duracao or None,
+                    capacidade=capacidade,
+                    ocupacao_inicial=carros_iniciais,
+                )
+                # Atualiza o estado com a detecção real
+                repo.inicializar_estado(chave_est, est.nome, carros_iniciais, capacidade)
+                print(f"  [db] execução #{execucao_id} recriada com ocupação inicial = {carros_iniciais}")
+
+            # 5. Registrar eventos de entrada/saída
             registar(contador.atualizar(det, frame.instante_s))
 
+            # 6. Vídeo de conferência (COMPLETO, com linhas de calibração)
             if escritor is not None:
-                img = frame.imagem.copy()
-                if isinstance(contador, ContadorOrigemDestino):
-                    cv2.polylines(img, [contador.portao.reshape(-1, 1, 2)], True, (0, 255, 255), 2)
-                    cv2.putText(img, "portao", tuple(int(v) for v in contador.portao[0]),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-                if len(det):
-                    img = anot_trajeto.annotate(img, det)
-                    img = anot_caixa.annotate(img, det)
-                    img = anot_rotulo.annotate(
-                        img, det, labels=[f"#{t}" for t in det.tracker_id]
-                    )
-                if isinstance(contador, ContadorLinha):
-                    img = anot_linha.annotate(img, contador.zona)
-                cv2.rectangle(img, (0, 0), (1000, 60), (0, 0, 0), -1)
-                cv2.putText(
-                    img,
-                    f"{_hms(frame.instante_s)}  ocupadas {ocupacao.ocupadas}/{capacidade}"
-                    f"  livres {ocupacao.livres}  (E {ocupacao.entradas} / S {ocupacao.saidas})",
-                    (12, 42), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (255, 255, 255), 2,
+                img_completo = _desenhar_frame(
+                    frame.imagem.copy(), contador, det, ocupacao, capacidade,
+                    frame.instante_s, linha, anotadores, mostrar_linhas=True,
                 )
-                escritor.write(img)
+                escritor.write(img_completo)
+
+            # 7. Frame do painel (LIMPO, sem linhas de calibração)
+            if args.salvar_frames and n_frames % 10 == 0:
+                img_limpo = _desenhar_frame(
+                    frame.imagem.copy(), contador, det, ocupacao, capacidade,
+                    frame.instante_s, linha, anotadores, mostrar_linhas=False,
+                )
+                cv2.imwrite(str(dir_frames / f"{chave_est}.jpg"), img_limpo)
 
             n_frames += 1
             if n_frames % 300 == 0:
@@ -327,24 +421,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  eventos: {caminho_csv.relative_to(RAIZ_PROJETO)}")
     if escritor is not None:
         print(f"  vídeo: {Path(str(prefixo) + '_contagem.mp4').relative_to(RAIZ_PROJETO)}")
-    if args.resumo_json:
-        args.resumo_json.parent.mkdir(parents=True, exist_ok=True)
-        args.resumo_json.write_text(
-            json.dumps(
-                {
-                    "estacionamento": config.estacionamento_ativo,
-                    "entradas": ocupacao.entradas,
-                    "saidas": ocupacao.saidas,
-                    "ocupadas": ocupacao.ocupadas,
-                    "livres": ocupacao.livres,
-                    "capacidade": capacidade,
-                    "eventos_csv": str(caminho_csv.relative_to(RAIZ_PROJETO)),
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
     return 0
 
 
