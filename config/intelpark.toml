@@ -28,7 +28,9 @@ video = "corte_ch96.mp4"
 metodo = "origem_destino"
 
 [estacionamentos.bloco_h.portao]
-poligono = [[870, 0], [1060, 0], [1190, 230], [830, 230]]
+# Faixa estreita só no corredor de entrada (sem encostar nas vagas dos lados).
+# Vai até y=215 porque os faróis ofuscam a câmara à entrada.
+poligono = [[880, 0], [1095, 0], [1095, 215], [870, 215]]
 
 [estacionamentos.bloco_h.linha]
 inicio = [1150, 100]
@@ -38,12 +40,14 @@ sentido = "normal"
 [estacionamentos.bloco_ab]
 nome = "Estacionamento A/B"
 capacidade_total = 60
-ocupacao_inicial = 0
+# PROVISÓRIO: às 18h o pátio está em LOTADO; contar no local.
+ocupacao_inicial = 55
 video = "corte_ch87.mp4"
 metodo = "origem_destino"
 
 [estacionamentos.bloco_ab.portao]
-poligono = [[1850, 620], [1180, 500], [1280, 870], [1780, 900]]
+# Vai até as bordas: os carros só são detetados já no canto inferior direito.
+poligono = [[1180, 500], [1920, 620], [1920, 1080], [1280, 1080]]
 
 [estacionamentos.bloco_ab.linha]
 inicio = [0, 0]

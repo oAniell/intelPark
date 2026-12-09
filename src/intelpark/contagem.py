@@ -81,6 +81,11 @@ class _Trajetoria:
     fim_xy: tuple[float, float] = (0.0, 0.0)
     ultimo_frame: int = 0
     pontos: int = 0
+    # Paragem fora do portão: ponto onde o veículo está "parado" (dentro de
+    # um raio) desde ``parado_desde_s``, e a paragem mais longa já vista.
+    parado_xy: tuple[float, float] | None = None
+    parado_desde_s: float = 0.0
+    maior_paragem_fora_s: float = 0.0
 
 
 class ContadorOrigemDestino:
@@ -98,7 +103,15 @@ class ContadorOrigemDestino:
     desapareceu.
 
     Filtros: deslocamento mínimo entre origem e destino (descarta caixas a
-    tremer) e número mínimo de observações (descarta deteções espúrias).
+    tremer), número mínimo de observações (descarta deteções espúrias) e
+    distância mínima ao portão da ponta que fica fora dele: numa entrada o
+    destino, numa saída a origem. Este último descarta veículos que só passam
+    rente ao portão e desaparecem logo a seguir (ex.: a rua de trás do bloco H,
+    onde os carros cruzam a borda do polígono e somem atrás dos estacionados);
+    um carro que entra ou sai de facto percorre o pátio e termina longe dele,
+    *ou* estaciona logo ao lado do portão — por isso a distância é dispensada
+    quando o veículo ficou parado fora do portão pelo menos
+    ``paragem_minima_s`` (quem só passa rente não para: some ainda a andar).
     Trajetórias já presentes no primeiro frame não geram entrada: são veículos
     que estavam no pátio quando o processamento começou.
     """
@@ -110,6 +123,9 @@ class ContadorOrigemDestino:
         frames_expiracao: int = 30,
         deslocamento_minimo_px: float = 50.0,
         observacoes_minimas: int = 3,
+        distancia_minima_portao_px: float = 80.0,
+        paragem_minima_s: float = 2.0,
+        raio_paragem_px: float = 15.0,
     ) -> None:
         if len(portao) < 3:
             raise ValueError("a zona do portão precisa de pelo menos 3 pontos")
@@ -118,11 +134,18 @@ class ContadorOrigemDestino:
         self.frames_expiracao = frames_expiracao
         self.deslocamento_minimo_px = deslocamento_minimo_px
         self.observacoes_minimas = observacoes_minimas
+        self.distancia_minima_portao_px = distancia_minima_portao_px
+        self.paragem_minima_s = paragem_minima_s
+        self.raio_paragem_px = raio_paragem_px
         self._ativas: dict[int, _Trajetoria] = {}
         self._frame = 0
 
     def no_portao(self, x: float, y: float) -> bool:
         return cv2.pointPolygonTest(self.portao, (float(x), float(y)), False) >= 0
+
+    def distancia_ao_portao(self, x: float, y: float) -> float:
+        """Distância (px) de um ponto fora do portão até à borda dele; 0 se dentro."""
+        return max(0.0, -cv2.pointPolygonTest(self.portao, (float(x), float(y)), True))
 
     def atualizar(self, deteccoes: sv.Detections, instante_s: float) -> list[Evento]:
         self._frame += 1
@@ -140,6 +163,7 @@ class ContadorOrigemDestino:
                     )
                 traj.fim_s = instante_s
                 traj.fim_xy = (float(x), float(y))
+                self._atualizar_paragem(traj, float(x), float(y), instante_s)
                 traj.ultimo_frame = self._frame
                 traj.pontos += 1
 
@@ -148,6 +172,24 @@ class ContadorOrigemDestino:
             if self._frame - t.ultimo_frame > self.frames_expiracao
         ]
         return self._encerrar(expiradas)
+
+    def _atualizar_paragem(self, traj: _Trajetoria, x: float, y: float, t: float) -> None:
+        if self.no_portao(x, y):
+            traj.parado_xy = None
+            return
+        if traj.parado_xy is None or np.hypot(
+            x - traj.parado_xy[0], y - traj.parado_xy[1]
+        ) > self.raio_paragem_px:
+            traj.parado_xy = (x, y)
+            traj.parado_desde_s = t
+            return
+        traj.maior_paragem_fora_s = max(traj.maior_paragem_fora_s, t - traj.parado_desde_s)
+
+    def _longe_ou_parou(self, traj: _Trajetoria, ponta_fora: tuple[float, float]) -> bool:
+        return (
+            self.distancia_ao_portao(*ponta_fora) >= self.distancia_minima_portao_px
+            or traj.maior_paragem_fora_s >= self.paragem_minima_s
+        )
 
     def finalizar(self, instante_s: float) -> list[Evento]:  # noqa: ARG002
         """Classifica as trajetórias ainda ativas no fim do vídeo/trecho."""
@@ -174,9 +216,9 @@ class ContadorOrigemDestino:
             return None
         terminou_no_portao = self.no_portao(*traj.fim_xy)
         if traj.nasceu_no_portao and not terminou_no_portao and not traj.pre_existente:
-            return TipoEvento.ENTRADA
+            return TipoEvento.ENTRADA if self._longe_ou_parou(traj, traj.fim_xy) else None
         if not traj.nasceu_no_portao and terminou_no_portao:
-            return TipoEvento.SAIDA
+            return TipoEvento.SAIDA if self._longe_ou_parou(traj, traj.inicio_xy) else None
         return None
 
 
