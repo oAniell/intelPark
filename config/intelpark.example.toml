@@ -69,7 +69,10 @@ video = "corte_ch87.mp4"
 metodo = "origem_destino"
 
 [estacionamentos.bloco_ab.portao]
-poligono = [[1850, 620], [1180, 500], [1280, 870], [1780, 900]]
+# Vai até as bordas direita e de baixo da imagem: os carros só são detetados
+# quando já estão a entrar pelo canto inferior direito. Com o polígono antigo
+# (que acabava antes da borda) as trajetórias nasciam fora dele e nada contava.
+poligono = [[1180, 500], [1920, 620], [1920, 1080], [1280, 1080]]
 
 [estacionamentos.bloco_ab.linha]
 inicio = [0, 0]

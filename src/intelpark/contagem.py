@@ -98,7 +98,12 @@ class ContadorOrigemDestino:
     desapareceu.
 
     Filtros: deslocamento mínimo entre origem e destino (descarta caixas a
-    tremer) e número mínimo de observações (descarta deteções espúrias).
+    tremer), número mínimo de observações (descarta deteções espúrias) e
+    distância mínima ao portão da ponta que fica fora dele: numa entrada o
+    destino, numa saída a origem. Este último descarta veículos que só passam
+    rente ao portão e desaparecem logo a seguir (ex.: a rua de trás do bloco H,
+    onde os carros cruzam a borda do polígono e somem atrás dos estacionados);
+    um carro que entra ou sai de facto percorre o pátio e termina longe dele.
     Trajetórias já presentes no primeiro frame não geram entrada: são veículos
     que estavam no pátio quando o processamento começou.
     """
@@ -110,6 +115,7 @@ class ContadorOrigemDestino:
         frames_expiracao: int = 30,
         deslocamento_minimo_px: float = 50.0,
         observacoes_minimas: int = 3,
+        distancia_minima_portao_px: float = 80.0,
     ) -> None:
         if len(portao) < 3:
             raise ValueError("a zona do portão precisa de pelo menos 3 pontos")
@@ -118,11 +124,16 @@ class ContadorOrigemDestino:
         self.frames_expiracao = frames_expiracao
         self.deslocamento_minimo_px = deslocamento_minimo_px
         self.observacoes_minimas = observacoes_minimas
+        self.distancia_minima_portao_px = distancia_minima_portao_px
         self._ativas: dict[int, _Trajetoria] = {}
         self._frame = 0
 
     def no_portao(self, x: float, y: float) -> bool:
         return cv2.pointPolygonTest(self.portao, (float(x), float(y)), False) >= 0
+
+    def distancia_ao_portao(self, x: float, y: float) -> float:
+        """Distância (px) de um ponto fora do portão até à borda dele; 0 se dentro."""
+        return max(0.0, -cv2.pointPolygonTest(self.portao, (float(x), float(y)), True))
 
     def atualizar(self, deteccoes: sv.Detections, instante_s: float) -> list[Evento]:
         self._frame += 1
@@ -174,8 +185,12 @@ class ContadorOrigemDestino:
             return None
         terminou_no_portao = self.no_portao(*traj.fim_xy)
         if traj.nasceu_no_portao and not terminou_no_portao and not traj.pre_existente:
+            if self.distancia_ao_portao(*traj.fim_xy) < self.distancia_minima_portao_px:
+                return None
             return TipoEvento.ENTRADA
         if not traj.nasceu_no_portao and terminou_no_portao:
+            if self.distancia_ao_portao(*traj.inicio_xy) < self.distancia_minima_portao_px:
+                return None
             return TipoEvento.SAIDA
         return None
 

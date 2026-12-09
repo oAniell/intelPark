@@ -60,6 +60,20 @@ class TestOrigemDestino(unittest.TestCase):
         self.assertEqual(eventos[0].instante_s, 4.0)  # instante em que desapareceu
         self.assertEqual(self.ocupacao.ocupadas, 4)
 
+    def test_passa_de_lado_rente_ao_portao_nao_conta(self) -> None:
+        # Carro na rua de trás: cruza a borda lateral do portão e some logo a
+        # seguir (atrás dos estacionados), sem entrar no pátio.
+        entrou_de_lado = self._percorrer(1, [(250, 50), (180, 50), (60, 50)])
+        saiu_de_lado = self._percorrer(2, [(40, 50), (150, 50), (250, 50)])
+        self.assertEqual(entrou_de_lado + saiu_de_lado, [])
+        self.assertEqual(self.ocupacao.ocupadas, 5)
+
+    def test_distancia_minima_ao_portao_configuravel(self) -> None:
+        # O mesmo trajeto lateral conta se o filtro estiver desligado (0 px).
+        self.c.distancia_minima_portao_px = 0
+        eventos = self._percorrer(1, [(250, 50), (180, 50), (60, 50)])
+        self.assertEqual([e.tipo for e in eventos], [TipoEvento.ENTRADA])
+
     def test_evento_so_sai_depois_de_o_id_expirar(self) -> None:
         for p in [(200, 80), (200, 200), (200, 350)]:
             self.assertEqual(self._passo({1: p}), [])
