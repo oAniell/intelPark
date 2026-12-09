@@ -86,6 +86,8 @@ class _Trajetoria:
     parado_xy: tuple[float, float] | None = None
     parado_desde_s: float = 0.0
     maior_paragem_fora_s: float = 0.0
+    # A entrada é registada assim que fica clara (ver ``atualizar``).
+    entrada_registada: bool = False
 
 
 class ContadorOrigemDestino:
@@ -95,12 +97,17 @@ class ContadorOrigemDestino:
     * **saída** — nasce fora da zona do portão e termina dentro dela;
     * nasce e termina do mesmo lado (manobra, carro estacionado) — nada.
 
-    Uma trajetória só é classificada quando termina, isto é, quando o seu
-    ``tracker_id`` deixa de aparecer durante ``frames_expiracao`` frames
-    processados (ou no fim do vídeo, via ``finalizar``). Por isso os eventos
-    chegam com alguns segundos de atraso, mas com o instante real: a entrada
-    leva o instante em que o veículo apareceu, a saída o instante em que
-    desapareceu.
+    A **entrada** é registada assim que fica clara — a trajetória nasceu no
+    portão e o veículo já está fora dele, longe ou parado (ver filtros) — sem
+    esperar que ele desapareça: num pátio grande o carro pode continuar visível
+    durante dezenas de segundos depois de entrar. Se essa mesma trajetória
+    acabar por terminar outra vez no portão (deu meia-volta), regista-se uma
+    saída que a compensa. A **saída** só se decide quando a trajetória termina,
+    isto é, quando o ``tracker_id`` deixa de aparecer durante
+    ``frames_expiracao`` frames processados (ou no fim do vídeo, via
+    ``finalizar``): como o veículo some no próprio portão, o atraso é de poucos
+    segundos. Os eventos levam o instante real: a entrada o instante em que o
+    veículo apareceu, a saída o instante em que desapareceu.
 
     Filtros: deslocamento mínimo entre origem e destino (descarta caixas a
     tremer), número mínimo de observações (descarta deteções espúrias) e
@@ -149,6 +156,7 @@ class ContadorOrigemDestino:
 
     def atualizar(self, deteccoes: sv.Detections, instante_s: float) -> list[Evento]:
         self._frame += 1
+        eventos: list[Evento] = []
         if len(deteccoes) and deteccoes.tracker_id is not None:
             ancoras = deteccoes.get_anchors_coordinates(ANCORA)
             for tid, (x, y) in zip(deteccoes.tracker_id, ancoras):
@@ -166,12 +174,17 @@ class ContadorOrigemDestino:
                 self._atualizar_paragem(traj, float(x), float(y), instante_s)
                 traj.ultimo_frame = self._frame
                 traj.pontos += 1
+                if not traj.entrada_registada and self._classificar(traj) is TipoEvento.ENTRADA:
+                    traj.entrada_registada = True
+                    eventos.append(
+                        self.ocupacao.registar(TipoEvento.ENTRADA, traj.inicio_s, tid)
+                    )
 
         expiradas = [
             tid for tid, t in self._ativas.items()
             if self._frame - t.ultimo_frame > self.frames_expiracao
         ]
-        return self._encerrar(expiradas)
+        return eventos + self._encerrar(expiradas)
 
     def _atualizar_paragem(self, traj: _Trajetoria, x: float, y: float, t: float) -> None:
         if self.no_portao(x, y):
@@ -199,6 +212,11 @@ class ContadorOrigemDestino:
         pendentes: list[tuple[float, TipoEvento, int]] = []
         for tid in tids:
             traj = self._ativas.pop(tid)
+            if traj.entrada_registada:
+                # Entrada já registada; se voltou a sumir no portão, compensa.
+                if self.no_portao(*traj.fim_xy):
+                    pendentes.append((traj.fim_s, TipoEvento.SAIDA, tid))
+                continue
             tipo = self._classificar(traj)
             if tipo is TipoEvento.ENTRADA:
                 pendentes.append((traj.inicio_s, tipo, tid))

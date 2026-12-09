@@ -6,9 +6,10 @@ de gravar um ficheiro. Serve para conferir a contagem a olho: ver cada carro
 com o seu ID e trajetória, a zona do portão (ou a linha) e os contadores a
 mudar, com os últimos eventos listados no ecrã.
 
-No método ``origem_destino`` um evento só aparece quando a trajetória termina
-(o ID deixa de ser visto ~3 s), por isso surge com um pequeno atraso em relação
-ao momento em que o carro passa; o instante registado é o real.
+No método ``origem_destino`` a entrada aparece assim que o carro se afasta do
+portão (ou para fora dele) e a saída quando o carro some no portão (o ID deixa
+de ser visto ~3 s): ambas com alguns segundos de atraso em relação ao momento
+em que o carro passa; o instante registado é o real.
 
 Uso:
     .\\.venv\\Scripts\\python.exe scripts\\assistir.py
