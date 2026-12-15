@@ -15,6 +15,10 @@ Uso:
     .\\.venv\\Scripts\\python.exe scripts\\assistir.py
     .\\.venv\\Scripts\\python.exe scripts\\assistir.py --inicio 20:00 --duracao 120
     .\\.venv\\Scripts\\python.exe scripts\\assistir.py --bloco bloco_ab --inicio 9:20
+    .\\.venv\\Scripts\\python.exe scripts\\assistir.py --bloco bloco_c --inicio 4:15 --recorte 1240 80 1920 760
+
+--recorte corre o detetor só nessa janela (como no contar.py) e mostra-a
+ampliada, com o painel ao lado: no bloco C a faixa fica na borda da imagem.
 
 Teclas: espaço = pausa/continua, q ou Esc = sair.
 """
@@ -29,6 +33,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import cv2
+import numpy as np
 import supervision as sv
 
 from intelpark.config import METODOS_CONTAGEM, ErroDeConfiguracao, carregar_config
@@ -80,6 +85,10 @@ def main(argv: list[str] | None = None) -> int:
     analisador.add_argument(
         "--metodo", choices=sorted(METODOS_CONTAGEM), help="Sobrepõe o método da configuração."
     )
+    analisador.add_argument(
+        "--recorte", type=int, nargs=4, metavar=("X1", "Y1", "X2", "Y2"),
+        help="Detetar só nesta região à resolução nativa e mostrá-la ampliada.",
+    )
     args = analisador.parse_args(argv)
 
     try:
@@ -118,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
             thickness=3, text_scale=1.0, text_thickness=2,
             custom_in_text="entrada" if not est.linha.invertida else "saida",
             custom_out_text="saida" if not est.linha.invertida else "entrada",
+            # Na vista ampliada as etiquetas tapariam a faixa; o painel já tem a contagem.
+            display_in_count=not args.recorte, display_out_count=not args.recorte,
         )
 
     recentes: deque[Evento] = deque(maxlen=4)
@@ -138,7 +149,13 @@ def main(argv: list[str] | None = None) -> int:
         for frame in ler_frames(video, config.deteccao.amostragem_frames, inicio_s, args.duracao or None):
             t0 = time.perf_counter()
             ultimo_instante = frame.instante_s
-            det = detector.rastrear(frame.imagem)
+            if args.recorte:
+                rx1, ry1, rx2, ry2 = args.recorte
+                det = detector.rastrear(frame.imagem[ry1:ry2, rx1:rx2])
+                if len(det):
+                    det.xyxy = det.xyxy + np.array([rx1, ry1, rx1, ry1], dtype=det.xyxy.dtype)
+            else:
+                det = detector.rastrear(frame.imagem)
             registar(contador.atualizar(det, frame.instante_s))
 
             img = frame.imagem.copy()
@@ -160,9 +177,20 @@ def main(argv: list[str] | None = None) -> int:
             for ev in recentes:
                 cor = VERDE if ev.tipo is TipoEvento.ENTRADA else VERMELHO
                 linhas.append((f"  {_hms(ev.instante_s)} {ev.tipo.value} #{ev.tracker_id}", cor))
-            _painel(img, linhas)
-            if escala != 1.0:
-                img = cv2.resize(img, None, fx=escala, fy=escala)
+            if args.recorte:
+                vista = img[ry1:ry2, rx1:rx2]
+                fator = 720 / vista.shape[0]
+                vista = cv2.resize(vista, None, fx=fator, fy=fator)
+                lado = np.zeros((vista.shape[0], 700, 3), np.uint8)
+                _painel(lado, linhas)
+                img = np.hstack([vista, lado])
+                if img.shape[1] > LARGURA_JANELA:
+                    f = LARGURA_JANELA / img.shape[1]
+                    img = cv2.resize(img, None, fx=f, fy=f)
+            else:
+                _painel(img, linhas)
+                if escala != 1.0:
+                    img = cv2.resize(img, None, fx=escala, fy=escala)
             cv2.imshow(JANELA, img)
 
             # Não andar mais depressa que o vídeo real.
