@@ -33,7 +33,7 @@ from intelpark.status import StatusBloco, StatusGeral
 RECORTES: dict[str, tuple[int, int, int, int] | None] = {
     "bloco_h":  None,
     "bloco_ab": None,
-    "bloco_c":  (1000, 0, 1920, 480),
+    "bloco_c":  (1240, 80, 1920, 760),  # faixa da direita (linha y=310)
 }
 
 DIR_RESUMOS = RAIZ_PROJETO / "output" / "status"

@@ -59,14 +59,14 @@ nome = "Estacionamento C"
 capacidade_total = 60
 ocupacao_inicial = 30
 video = "corte_ch92.mp4"
-metodo = "origem_destino"
-
-[estacionamentos.bloco_c.portao]
-poligono = [[1400, 60], [1800, 60], [1800, 200], [1400, 200]]
+metodo = "linha"
 
 [estacionamentos.bloco_c.linha]
-inicio = [0, 0]
-fim = [0, 0]
+# Faixa da direita, onde o carro vira para dentro do C (a câmara só vê ~2 s
+# dele, curto demais para a regra de origem/destino). Descer = entrada.
+# Validado só de dia (18:00-18:17 no corte_ch92): à noite os faróis ofuscam.
+inicio = [1920, 310]
+fim = [1760, 310]
 sentido = "normal"
 
 

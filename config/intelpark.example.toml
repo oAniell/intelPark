@@ -92,16 +92,14 @@ ocupacao_inicial = 30
 # Câmara "Estac. C Esc." (ch92): vê a entrada no canto superior direito da
 # imagem, no fim do corredor do fundo. Confirmar com os frames de teste.
 video = "corte_ch92.mp4"
-# Como no bloco H, o portão fica longe da câmara (veículos pequenos, faróis),
-# por isso usa-se origem/destino em vez de linha.
-metodo = "origem_destino"
-
-# Zona do portão: PENDENTE. Gerar com scripts/calibrar_portao.py e colar aqui
-# a secção [estacionamentos.bloco_c.portao] que o script imprime.
+metodo = "linha"
 
 [estacionamentos.bloco_c.linha]
-inicio = [0, 0]
-fim = [0, 0]
+# Faixa da direita, onde o carro vira para dentro do C (a câmara só vê ~2 s
+# dele, curto demais para a regra de origem/destino). Descer = entrada.
+# Validado só de dia (18:00-18:17 no corte_ch92): à noite os faróis ofuscam.
+inicio = [1920, 310]
+fim = [1760, 310]
 sentido = "normal"
 
 
