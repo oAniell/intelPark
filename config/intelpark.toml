@@ -65,8 +65,8 @@ metodo = "linha"
 # Faixa da direita, onde o carro vira para dentro do C (a câmara só vê ~2 s
 # dele, curto demais para a regra de origem/destino). Descer = entrada.
 # Validado só de dia (18:00-18:17 no corte_ch92): à noite os faróis ofuscam.
-inicio = [1920, 310]
-fim = [1760, 310]
+inicio = [1920, 285]
+fim = [1806, 265]
 sentido = "normal"
 
 
