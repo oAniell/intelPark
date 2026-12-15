@@ -21,11 +21,13 @@ API_PORT = 8000
 PAINEL_PORT = 3000
 URL_PAINEL = f"http://localhost:{PAINEL_PORT}"
 
-# Blocos a processar (com detecção de estacionados no início)
+# Blocos a processar. A ocupação inicial vem do config (ocupacao_inicial).
+# O bloco C só conta de dia (à noite os faróis ofuscam a câmara): começa às
+# 12:25 do vídeo e corre o detetor só na faixa de entrada, como no player.
 BLOCOS = {
     "bloco_h": {"inicio": 30, "duracao": 0},
     "bloco_ab": {"inicio": 30, "duracao": 0},
-    "bloco_c": {"inicio": 1410, "duracao": 0},
+    "bloco_c": {"inicio": 745, "duracao": 0, "recorte": (1240, 80, 1920, 760)},
 }
 
 
@@ -39,7 +41,7 @@ def rodar_api():
     )
 
 
-def rodar_bloco(chave: str, inicio: float, duracao: float):
+def rodar_bloco(chave: str, inicio: float, duracao: float, recorte=None):
     """Inicia o processamento de um bloco em loop (reinicia quando termina)."""
     print(f"📹 Iniciando {chave}...")
     while True:
@@ -50,8 +52,9 @@ def rodar_bloco(chave: str, inicio: float, duracao: float):
             "--duracao", str(duracao),
             "--sem-video",
             "--salvar-frames",
-            "--detectar-estacionados",  # ✅ NOVO: detecta carros já estacionados
         ]
+        if recorte:
+            cmd += ["--recorte", *[str(v) for v in recorte]]
         subprocess.run(
             cmd,
             cwd=RAIZ,
@@ -78,7 +81,7 @@ def main():
     for chave, config in BLOCOS.items():
         t = Thread(
             target=rodar_bloco,
-            args=(chave, config["inicio"], config["duracao"]),
+            args=(chave, config["inicio"], config["duracao"], config.get("recorte")),
             daemon=True,
         )
         t.start()

@@ -25,6 +25,10 @@ lap==0.5.14
 # SQLite vem na biblioteca padrão do Python (módulo sqlite3): sem dependência.
 # A configuração usa TOML, lido por tomllib (padrão no Python 3.11+).
 
+# --- API do painel (scripts/api.py, iniciada pelo scripts/iniciar_sistema.py) ---
+fastapi==0.168.1
+uvicorn==0.57.0
+
 # --- Etapas 4 e 5: dashboard e assistente ---
 # Ainda não instaladas. Serão fixadas aqui quando as etapas começarem, para não
 # registar versões que não foram testadas:
